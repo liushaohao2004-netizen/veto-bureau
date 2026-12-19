@@ -9,8 +9,9 @@ from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 HERMES = bytes.fromhex('c61fbc03c103191f')
-SENSITIVE_FILES = ('.keystore', '.jks', '.p12', '.pfx', '.p8', '.pk8', '.key')
-CODE = re.compile(rb'(?:XHS|KOL|TEST)(?:[- ]?[0-9A-HJKMNP-TV-Z]{6}){4}[- ]?[0-9A-HJKMNP-TV-Z]{4}')
+SENSITIVE_FILES = ('.keystore', '.jks', '.p12', '.pfx', '.p8', '.pk8', '.key', '.dpapi')
+CODE = re.compile(rb'(?:XHS|KOL|TEST)(?:[- ]?[0-9A-HJKMNP-TV-Z]{6}){4}[- ]?[0-9A-HJKMNP-TV-Z]{4}'
+                  rb'|(?:XHS|KOL)-2-[A-Z0-9_-]{118}')
 KEY = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----')
 
 
@@ -21,6 +22,9 @@ def require(condition, message):
 
 def identifiers():
     folder = ROOT / 'src' / 'billing'
+    issuer = json.loads((folder / 'issuer.json').read_text('utf-8'))
+    require(isinstance(issuer, dict) and isinstance(issuer.get('publicKey'), str)
+            and re.fullmatch(r'[A-Za-z0-9_-]{43}', issuer['publicKey']), '赠码验签公钥缺失或格式错误')
     blocked = {'testing.json', 'VETO_STORE_PASSWORD', 'VETO_KEY_PASSWORD'}
     for name, channels in [('testing', {'TEST'}), ('issued', {'KOL', 'XHS'})]:
         rows = json.loads((folder / (name + '.json')).read_text('utf-8'))
@@ -31,7 +35,9 @@ def identifiers():
                     '赠码名单缺少有效摘要或批次')
             if name == 'testing':
                 blocked.update([row['digest'], row['campaign']])
-    return {text.encode(enc) for text in blocked for enc in ('utf-8', 'utf-16-le')}
+    encodings = ('utf-8', 'utf-16-le')
+    return ({text.encode(enc) for text in blocked for enc in encodings},
+            {issuer['publicKey'].encode(enc) for enc in encodings})
 
 
 def entries(path):
@@ -58,7 +64,7 @@ def check_secrets(name, data):
 
 
 def audit(path):
-    blocked = identifiers()
+    blocked, public_keys = identifiers()
     for name, data in entries(ROOT / 'src'):
         check_secrets(name, data)
     if path.is_dir():
@@ -77,12 +83,13 @@ def audit(path):
         if name == bundle:
             require(data.startswith(HERMES) and b'INSERT INTO redemptions' in data
                     and '剁手审批局'.encode('utf-16-le') in data, 'Android 业务包不符合预期')
+            require(any(key in data for key in public_keys), 'Android 业务包缺少当前赠码验签公钥')
             seen += 1
         if data in sounds:
             sounds.remove(data)
     require(seen == 1, '缺少或重复的 Android 业务包')
     require(not sounds, '三份音效不完整或与源码不一致')
-    print(f'通过。已检查源码和 {count} 份产物文件，确认 Android 业务包和三份音效，未命中开发名单或敏感项。')
+    print(f'通过。已检查源码和 {count} 份产物文件，确认 Android 业务包、赠码验签公钥和三份音效，未命中开发名单或敏感项。')
 
 
 if __name__ == '__main__':

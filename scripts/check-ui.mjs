@@ -11,6 +11,7 @@ const checks = [
   ['外网资源', /(?:https?|wss?):\/\/|["']\/\/[a-z0-9-]+\.[a-z0-9-]+/i],
   ['渐变或毛玻璃', /\b(?:(?:Linear|Radial)Gradient|BlurView|expo-blur|expo-linear-gradient)\b|(?:linear|radial)-gradient\(/i],
   ['明文赠码', /\b(?:KOL|TEST|XHS)(?:-?[0-9A-Z]{6}){4}-?[0-9A-Z]{4}\b/i],
+  ['明文赠码', /(?:KOL|XHS)-2-[a-zA-Z0-9_-]{118}/],
 ];
 
 const literalColor = /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|\b(?:rgba?|hsla?|hwb|lab|lch)\s*\(|\b(?:\w*color|fill|stroke)\s*[:=]\s*(?:\{\s*)?(?:["'](?!(?:none|currentColor)["'])[a-z]+["']|0x[\da-f]{6,8}\b)/i;

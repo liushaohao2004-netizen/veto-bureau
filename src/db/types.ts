@@ -67,6 +67,7 @@ export interface Redemption {
   channel: Channel;
   campaign: string;
   redeemed_ms: number;
+  signature: string | null;
 }
 
 export interface CustomComment {

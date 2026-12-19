@@ -99,19 +99,27 @@ ALTER TABLE settings ADD COLUMN seal TEXT NOT NULL DEFAULT 'standard'
   CHECK(seal IN ('standard','jade','steel','cat','void','post','plum'));
 `;
 
+const schemaV3 = `
+ALTER TABLE redemptions ADD COLUMN signature TEXT
+  CHECK(signature IS NULL OR (
+    channel IN ('XHS','KOL') AND length(signature)=86 AND signature NOT GLOB '*[^A-Za-z0-9_-]*'
+  ));
+`;
+
 // Runs before SQLiteProvider exposes this connection to any screen.
 export async function migrate(db: Pick<SQLiteDatabase, 'execAsync' | 'getFirstAsync'>) {
   await db.execAsync('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
   await db.execAsync('BEGIN IMMEDIATE');
   try {
     const version = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    if (!version || version.user_version < 0 || version.user_version > 2) {
+    if (!version || version.user_version < 0 || version.user_version > 3) {
       throw new Error('数据版本不兼容，请更新应用。');
     }
     if (version.user_version === 0) await db.execAsync(schemaV1);
-    if (version.user_version < 2) {
-      await db.execAsync(schemaV2);
-      await db.execAsync('PRAGMA user_version=2');
+    if (version.user_version < 2) await db.execAsync(schemaV2);
+    if (version.user_version < 3) {
+      await db.execAsync(schemaV3);
+      await db.execAsync('PRAGMA user_version=3');
     }
     await db.execAsync('COMMIT');
   } catch (error) {

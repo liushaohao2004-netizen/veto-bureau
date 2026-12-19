@@ -3,6 +3,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { BillingProvider, Outcome } from '@/billing/BillingProvider';
 import { useLedger } from '@/db/context';
+import { giftInputLimit } from '@/domain/signedGift';
 import { usePaper } from '@/theme/theme';
 import { size, space } from '@/theme/tokens';
 import { CapsuleButton, NumberText } from './paper';
@@ -48,7 +49,7 @@ export function Membership({ onClose }: { onClose: () => void }) {
     try {
       const text = (await Clipboard.getStringAsync()).trim();
       if (!text) return setMessage('剪贴板里没有文字，请先复制赠码。');
-      if (text.length > 120) return setMessage('内容过长，请单独复制赠码。');
+      if (text.length > giftInputLimit) return setMessage('内容过长，请单独复制赠码。');
       setCode(text);
       setMessage('');
     } catch {
@@ -112,13 +113,14 @@ export function Membership({ onClose }: { onClose: () => void }) {
         <>
           <Field
             label="离线赠码"
-            placeholder="粘贴或输入完整赠码"
+            placeholder="粘贴完整赠码，注意大小写"
             value={code}
             editable={!busy}
             autoCorrect={false}
             autoComplete="off"
             importantForAutofill="no"
-            autoCapitalize="characters"
+            autoCapitalize="none"
+            maxLength={giftInputLimit}
             multiline
             submitBehavior="blurAndSubmit"
             returnKeyType="done"

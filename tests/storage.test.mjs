@@ -19,7 +19,7 @@ function database(t) {
 test('初装只有默认设置，重复启动保留用户数据，拒绝高版本库', async t => {
   const { db, init } = database(t);
   await init();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
   const settings = db.prepare('SELECT * FROM settings').get();
   assert.equal(settings.hourly_fen, 5000);
@@ -32,9 +32,9 @@ test('初装只有默认设置，重复启动保留用户数据，拒绝高版�
   db.exec("UPDATE settings SET theme='dark'");
   await init();
   assert.equal(db.prepare('SELECT theme FROM settings').get().theme, 'dark');
-  db.exec('PRAGMA user_version=3');
+  db.exec('PRAGMA user_version=4');
   await assert.rejects(init, /版本/);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   assert.equal(db.isTransaction, false);
 });
 
@@ -48,11 +48,10 @@ function fixture(db) {
   }
 }
 
-test('旧库原位升至第二版，保留账户偏好、心愿罐、已盖章折子、批语与本机核销', async t => {
+test('第一版原位升至第三版，保留账户偏好、心愿罐、已盖章折子、批语与本机核销', async t => {
   const { db, init, summary } = database(t);
   await init();
-  // Recreate v1 by removing the only new column in this in-memory fixture.
-  db.exec('ALTER TABLE settings DROP COLUMN seal; PRAGMA user_version=1');
+  db.exec('ALTER TABLE redemptions DROP COLUMN signature; ALTER TABLE settings DROP COLUMN seal; PRAGMA user_version=1');
   fixture(db);
   db.exec(`
     UPDATE settings SET theme='dark', muted=1, hourly_fen=8600, officer='friend',
@@ -62,14 +61,16 @@ test('旧库原位升至第二版，保留账户偏好、心愿罐、已盖章�
     INSERT INTO custom_comments VALUES('note', 'friend', '能抵半个月早饭。');
   `);
   db.prepare("INSERT INTO redemptions VALUES(?, 'XHS', '旧批次', 20)").run('a'.repeat(64));
-  const snapshot = () => ['vaults', 'slips', 'custom_comments', 'redemptions'].map(
+  const snapshot = () => ['vaults', 'slips', 'custom_comments'].map(
     table => db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid').all(),
   );
   const before = snapshot();
+  const redemption = db.prepare('SELECT * FROM redemptions').get();
   const settings = db.prepare('SELECT * FROM settings').get();
   await init();
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   assert.deepEqual({ ...db.prepare('SELECT * FROM settings').get() }, { ...settings, seal: 'standard' });
+  assert.deepEqual({ ...db.prepare('SELECT * FROM redemptions').get() }, { ...redemption, signature: null });
   assert.deepEqual(snapshot(), before);
   assert.equal((await summary(20)).saved, 29900);
   db.exec("UPDATE settings SET seal='cat'");
@@ -78,10 +79,11 @@ test('旧库原位升至第二版，保留账户偏好、心愿罐、已盖章�
   assert.deepEqual(snapshot(), before);
 });
 
-test('第二版迁移提交失败时回滚新增列和版本号，下一次启动可重试', async t => {
+test('第一版跨版本升级提交失败时回滚两列和版本号，下一次启动可重试', async t => {
   const { db, connection, init } = database(t);
   await init();
-  db.exec('ALTER TABLE settings DROP COLUMN seal; PRAGMA user_version=1; UPDATE settings SET tea_fen=2300');
+  db.exec(`ALTER TABLE redemptions DROP COLUMN signature; ALTER TABLE settings DROP COLUMN seal;
+    PRAGMA user_version=1; UPDATE settings SET tea_fen=2300`);
   const before = db.prepare('SELECT * FROM settings').get();
   await assert.rejects(migrate({
     ...connection,
@@ -93,8 +95,23 @@ test('第二版迁移提交失败时回滚新增列和版本号，下一次启�
   assert.equal(db.isTransaction, false);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
   assert.deepEqual(db.prepare('SELECT * FROM settings').get(), before);
+  assert.throws(() => db.prepare('SELECT signature FROM redemptions'), /no such column/);
   await init();
   assert.deepEqual({ ...db.prepare('SELECT * FROM settings').get() }, { ...before, seal: 'standard' });
+});
+
+test('第二版升级保留已选印章和原渠道核销，旧记录签名留空', async t => {
+  const { db, init } = database(t);
+  await init();
+  db.exec(`ALTER TABLE redemptions DROP COLUMN signature; PRAGMA user_version=2;
+    UPDATE settings SET seal='steel'`);
+  db.prepare("INSERT INTO redemptions VALUES(?, 'KOL', '旧批次', 20)").run('b'.repeat(64));
+  const before = db.prepare('SELECT * FROM redemptions').get();
+  await init();
+  await init();
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('SELECT seal FROM settings').get().seal, 'steel');
+  assert.deepEqual({ ...db.prepare('SELECT * FROM redemptions').get() }, { ...before, signature: null });
 });
 
 test('本人驳回只入账一次，访客与体验折子不入账，批复不可覆盖', async t => {
@@ -157,10 +174,25 @@ test('迁移中断整笔回滚，原数据与版本号都保留', async t => {
 test('同一兑换摘要只允许一次核销，渠道限定，设置拒绝零时薪', async t => {
   const { db, init } = database(t);
   await init();
-  const redeem = db.prepare('INSERT INTO redemptions VALUES (?, ?, ?, ?)');
+  const redeem = db.prepare('INSERT INTO redemptions(digest, channel, campaign, redeemed_ms) VALUES (?, ?, ?, ?)');
   const digest = 'a'.repeat(64);
   redeem.run(digest, 'KOL', 'demo', 123);
   assert.throws(() => redeem.run(digest, 'KOL', 'demo', 124), /UNIQUE/);
   assert.throws(() => redeem.run('b'.repeat(64), 'OTHER', 'demo', 125), /CHECK/);
   assert.throws(() => db.exec('UPDATE settings SET hourly_fen=0'), /CHECK/);
+});
+
+test('仅正式渠道可保存 86 位无填充签名，旧名单仍可不带签名', async t => {
+  const { db, init } = database(t);
+  await init();
+  const redeem = db.prepare(`INSERT INTO redemptions(digest, channel, campaign, redeemed_ms, signature)
+    VALUES (?, ?, '测试', 100, ?)`);
+  const signature = Buffer.alloc(64, 251).toString('base64url');
+  redeem.run('a'.repeat(64), 'XHS', signature);
+  redeem.run('b'.repeat(64), 'KOL', signature);
+  redeem.run('c'.repeat(64), 'TEST', null);
+  assert.throws(() => redeem.run('d'.repeat(64), 'TEST', signature), /CHECK/);
+  for (const invalid of ['', signature.slice(1), signature + '=', '=' + signature.slice(1)]) {
+    assert.throws(() => redeem.run('e'.repeat(64), 'XHS', invalid), /CHECK/);
+  }
 });

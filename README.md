@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/images/icon.png" width="96" alt="朱砂色木章"></p>
 <h1 align="center">剁手审批局</h1>
 <p align="center">想下单？先给自己递张折子。把价格换成工时，长按 650 毫秒，亲手盖下「驳回」或「准奏」。</p>
-<p align="center"><a href="https://github.com/liushaohao2004-netizen/veto-bureau/releases/tag/v1.0.0">下载 Android 版</a> · <a href="#在-windows-上运行">本地运行</a> · <a href="RELEASE_ANDROID.md">签发 APK</a> · <a href="SPEC.md">实现规范</a></p>
+<p align="center"><a href="https://github.com/liushaohao2004-netizen/veto-bureau/releases/latest">下载已发布的 Android 版</a> · <a href="#在-windows-上运行">本地运行</a> · <a href="RELEASE_ANDROID.md">签发 APK</a> · <a href="SPEC.md">实现规范</a></p>
 
 > 「买了它，我明天就会早起做早餐。」
 >
@@ -28,7 +28,8 @@
 
 - **免登录，本地账本。** SQLite 保存折子、心愿和设置。心愿罐只做个人消费模拟，应用不划转资金。应用内可导出、恢复或清空账本。
 - **分享前看一眼。** 双人口令不含薪资和配图，但能读出折子内容，校验和不证明对方身份。备份 JSON 包含薪资，不含图片或权益，请自行妥善保管。
-- **1.0.0 未接入收款。** 标准双色方章、一个心愿罐、四位审批官、无限递交和带署名导出都能直接使用。另六枚章、多心愿罐、自定义批语、深夜纸色及无署名导出属于正式编制。公开版没有内置可用赠码，开发名单不会进入正式包。
+- **尚未接入收款。** 标准双色方章、一个心愿罐、四位审批官、无限递交和带署名导出都能直接使用。另六枚章、多心愿罐、自定义批语、深夜纸色及无署名导出属于正式编制。
+- **离线兑换。** 签名赠码需要 1.0.1 或以上版本。更新一次后，在「审批局 → 终身正式编制」粘贴完整赠码即可。请保留原码，换机或重装时重新输入。开发名单不会进入正式包。[发行方发码操作](RELEASE_ANDROID.md#离线赠码)
 
 ## 在 Windows 上运行
 

@@ -1,6 +1,23 @@
-# Android 1.0.0 本地签发
+# Android 1.0.1 本地签发
 
-目标是 `app.vetobureau.mobile`，版本 `1.0.0`，`versionCode = 1`。在可信的 Windows 终端使用 PowerShell 7.4+、Node 24、Python 3、JDK 17，以及 Android SDK 命令行工具。下列命令在同一会话按顺序运行。首次准备依赖需要网络，本地签名无需上传密钥。
+目标是 `app.vetobureau.mobile`，版本 `1.0.1`，`versionCode = 2`。在可信的 Windows 终端使用 PowerShell 7.4+、Node 24、Python 3、JDK 17，以及 Android SDK 命令行工具。下列命令在同一会话按顺序运行。首次准备依赖需要网络，本地签名无需上传密钥。
+
+## 离线赠码
+
+**从 1.0.0 升级一次即可。** 首个支持签名赠码的版本是 1.0.1。后续包保留 `src/billing/issuer.json` 中的同一把公钥，发行方即可随时签发新码。签名赠码只用于赠送，无法跨设备防转发或远程撤销。
+
+用原签发电脑的 Windows 账户在项目根目录运行。第一行只检查密钥，第二行签发 10 枚小红书渠道赠码。单独运行 `npm run gift` 默认签发一枚。
+
+```powershell
+node scripts/gift-key.mjs check
+npm run gift -- --count 10 --channel XHS --campaign 首批
+```
+
+- 博主渠道用 `--channel KOL`。每批 1 至 10000 枚。批次名仅保留在发行方清单中，建议不含个人资料。默认在 Windows 用户目录中新建独立批次目录，控制台显示 `codes.txt` 路径。一行一枚，保留大小写与连接符，只私下发送对应的一行。请勿将整批明码或清单放入代码库。
+- 正式渠道无需 `--register`，即便沿用旧命令也不会改写 `issued.json`。开发调试才使用 `--channel TEST --register`，仅更新开发名单。
+- 公开源码中的 `issued.json` 和 `testing.json` 均为空数组。维护旧码的发行方须保管原 `issued.json` 并在本机打包前恢复它，清空会导致旧码和旧权益失效。签名码仅依赖公钥。正式包中旧码摘要及批次标识可被读取，禁止写入个人资料。
+- 赠码密钥独立于 Android 签名证书。私钥用 Windows 当前账户保护，保存在项目外，应用只用公钥。仅复制加密文件到另一台电脑不能保证可用。请在换机或重装系统前做好受保护的系统和账户备份，并演练恢复。私钥遗失后无法再为旧安装包签发新码，泄露后需更新应用才可更换信任的公钥。
+- 仅全新独立发行且尚无公钥时，运行一次 `node scripts/gift-key.mjs init`。已有公钥时命令会拒绝覆盖。正常更新、发码和下载源码运行应用均无需初始化。
 
 ## 1. 从项目根目录准备环境
 

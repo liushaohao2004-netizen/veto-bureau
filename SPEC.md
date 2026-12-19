@@ -1,6 +1,6 @@
 # 剁手审批局 · Veto Bureau
 
-**本地版 V1**　SDK 58、Android 优先、免登录。四个主页面、引导、盖章、双人协议、导出、备份与本地权益使用同一份 SQLite 账本。正式商户未开通，发行名单为空，开发名单与生产包隔离。视觉以 [DESIGN.md](DESIGN.md) 项目覆盖项为准。
+**本地版 V1**　SDK 58、Android 优先、免登录。四个主页面、引导、盖章、双人协议、导出、备份与本地权益使用同一份 SQLite 账本。正式商户未开通，正式赠码离线验签，开发名单与生产包隔离。视觉以 [DESIGN.md](DESIGN.md) 项目覆盖项为准。
 
 **国内首发语言**　面向用户的标题、按钮、空态、错误、读屏提示、引导和分享图均使用简体中文。品牌署名「剁手审批局」，印章仅用「驳回」「准奏」「远程代批章」等中文，工时写「小时」或「分钟」。不加英文副标、双语印文或英文版水印。内部标识、机器口令与渠道码保持协议原样，用户输入原样保留。
 
@@ -49,7 +49,7 @@ $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 & $adb shell am start -a android.intent.action.VIEW -d exp://127.0.0.1:8093 -p host.exp.exponent
 ```
 
-验收运行 `npm test`、`npx tsc --noEmit`、`npx expo install --check`、`npx expo export --platform android`、`node scripts/check-ui.mjs`。导出为 Hermes 资源包。包名 `app.vetobureau.mobile`，版本 1.0.0，版本码 1。Router 采用自绘底栏以精确控制墨线，保留 tabPress、返回栈和安全区。Lucide 用 `lucide-react-native/icons/<name>` 直接导入。禁止引入 Skia。
+验收运行 `npm test`、`npx tsc --noEmit`、`npx expo install --check`、`npx expo export --platform android`、`node scripts/check-ui.mjs`。导出为 Hermes 资源包。包名 `app.vetobureau.mobile`，版本 1.0.1，版本码 2。Router 采用自绘底栏以精确控制墨线，保留 tabPress、返回栈和安全区。Lucide 用 `lucide-react-native/icons/<name>` 直接导入。禁止引入 Skia。
 
 ## 2. 状态与业务不变量
 
@@ -66,7 +66,7 @@ $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 - 冷静会计官、毒舌闺蜜、十年后的你、佛系哲学家分别按价格档、工时档、时段、品类及连续判决选池。内置 88 条模板，按折子 ID 和人格稳定选取，跳过最近同人格三条，池空再放宽。冻结最终批语、角度、章型和换算快照，改薪资或模板不改变旧单。时段样本不足 10 件不报峰值，有样本按相邻两小时分桶显示件数与占比。
 - 导出指定 1080×1440 或 1080×1920 **像素**，固定画布按 PixelRatio 换算，系统字体排版完成后截图，回读尺寸。若单边最大误差为 1–2 像素，用 ImageManipulator 指定宽高重采样为 PNG 并复验。已达标的原图直接使用，严重偏差和校正失败时停止保存与分享。大判词、单个金额与工时、红横线及编号、斜章、一句批语、右下品牌。准奏写成本，不能称省下。无水印仍标个人消费模拟。相册配图最长边压至 1440 像素以内，仅本机展示。请示图、批复单和口令均不带原始照片。禁止把位图放进 React 状态或 SQLite。
 
-## 3. SQLite v2
+## 3. SQLite v3
 
 真值见 [migrations.ts](src/db/migrations.ts) 与 [types.ts](src/db/types.ts)。`veto-bureau.db` 启用 WAL、外键、5 秒忙等待。Provider 暴露连接前同连接 `BEGIN IMMEDIATE`，读取 `user_version`，逐版建表与写版本同事务，失败回滚，高版本拒绝打开，绝不重建覆盖。业务使用绑定参数。仅静态 DDL 走批量执行。
 
@@ -78,7 +78,7 @@ $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 | slips 审批列 | method、request_id 唯一、request_crc、officer、status、cooled_ms、due_ms 生成列、decided_ms、case_year + case_no 联合唯一、comment、angle_deg、seal。终态禁更新，冷静中须先退回待批。 |
 | savings | 只读视图。仅 own 且 vetoed，返回 slip_id、vault_id、price_fen、decided_ms。月汇总与罐额均从这里求和，无双写。状态、到期、驳回时间有索引。 |
 | custom_comments | id 主键、officer + body 唯一。 |
-| redemptions | digest 主键、channel、campaign、redeemed_ms。与账本分开管理，只认白名单中有效摘要。 |
+| redemptions | digest 主键、channel、campaign、redeemed_ms、signature。v3 增加可空的签名列。旧记录留空，沿用原名单。新记录存随机批次标识与签名，不存明码。 |
 
 盖章在排他事务里分配本库当年下一个序号，执行 `UPDATE slips SET … WHERE id=? AND origin='own' AND status='pending'`，异地回执额外比对请求 ID、CRC 和 method。0 行则重读，终态不重放。提交后再刷新快照。编号如「剁审字〔2026〕第 042 号」，至少三位，不截断。演示和访客无本机正式号。跨设备编号可重复，清库后重新起算。
 
@@ -110,11 +110,17 @@ JSON 备份 v2 包含默认章，读取 v1 时补公文方章。恢复到免费�
 
 ## 5. 离线赠码与支付隔离
 
-`scripts/gen-codes.mjs` 负责发码，限定赠码渠道 XHS / KOL / TEST。发码端用安全随机源取 15 字节，按高位优先分成 24 个 5 位数，以 Crockford Base32 字母表 `0123456789ABCDEFGHJKMNPQRSTVWXYZ` 编为 body。规范串 `base = CHANNEL + "-" + body`。校验段取 CRC32(base 的 ASCII) 的低 20 位，按同表高位优先补足 4 位。展示为 `CHANNEL-XXXXXX-XXXXXX-XXXXXX-XXXXXX-CCCC`。
+**正式签名码 v2。** [本机发码步骤](RELEASE_ANDROID.md#离线赠码)。发码端用 Node.js 的 Ed25519 签名，应用用 `@noble/curves` 严格验签。验签公钥固定在 `src/billing/issuer.json`，发行后新增批次无需改包。赠码私钥与 APK 签名密钥分开，均不得进入项目。
+
+1. 仅 XHS、KOL。每批取 9 字节随机数，每码再取 15 字节随机数。两者分别以无填充 Base64URL 编码，拼成 32 位 token，前 12 位为 batchId。自定义批次名只保存在本机发行清单。
+2. digest 为 `SHA-256(UTF8("veto-bureau/redeem/v2|" + token))` 的小写十六进制。签名消息为 UTF-8 编码的 `veto-bureau/lifetime/v2|CHANNEL|batchId|digest`。码文由渠道、`-2-`、token 和 86 位无填充 Base64URL 签名拼接，共 124 位。允许复制时混入空格、制表和换行，保留大小写。
+3. 验签成功后事务写入 digest、渠道、batchId、核销时间和签名。相同有效记录防重，损坏记录可凭原码修复。重启时从数据库重新验签，当前会话只复用字段完全一致的验签结果。清空后不再生效，备份不含权益。禁止记录原码或可据以拼回原码的随机体。
+
+**兼容旧码与开发码 v1。** 仅 TEST 继续生成此格式。旧正式码保留原名单。发码端用安全随机源取 15 字节，按高位优先分成 24 个 5 位数，以 Crockford Base32 字母表 `0123456789ABCDEFGHJKMNPQRSTVWXYZ` 编为 body。规范串 `base = CHANNEL + "-" + body`。校验段取 CRC32(base 的 ASCII) 的低 20 位，按同表高位优先补足 4 位。展示为 `CHANNEL-XXXXXX-XXXXXX-XXXXXX-XXXXXX-CCCC`。
 
 - 输入只接受 ASCII 字母、数字、空白和短横，移除分隔后大写，按前缀与固定长度还原 base。拒绝未知渠道、非字母表、错校验段。**仅通过校验和不能解锁**。
 - 资格摘要为 `SHA-256(UTF8("veto-bureau/redeem/v1|" + base + "-" + CCCC))` 的小写十六进制。随包仅带已发行摘要、渠道、批次或博主 ID，明码留发码方离线管理。用标准库计算，生产包排除 TEST。核对名单后，事务插入 redemptions，唯一冲突返回已使用。提交后从有效核销记录派生权益。禁止日志明码、前端万能码、备份注入授权。
-- 校验和防误输，120 位随机体与白名单限制猜码。离线仅本库防重复，复制、重装、换机或篡改不能全局阻止，新增批次需更新名单。商业收款和跨机一次性码必须走可信核验。渠道归因仅本地可见。
+- 两种协议都只能在本库防重复，无法跨设备防转发或远程撤销。商业收款和跨机一次性码必须走可信核验。渠道归因仅本地可见。
 
 ```ts
 type Outcome = 'granted' | 'already_used' | 'invalid' | 'pending' | 'cancelled' | 'unavailable' | 'failed'

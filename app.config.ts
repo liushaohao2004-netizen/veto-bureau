@@ -11,7 +11,7 @@ export default {
   name: '剁手审批局',
   slug: 'veto-bureau',
   scheme: 'vetobureau',
-  version: '1.0.0',
+  version: '1.0.1',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   splash,
@@ -19,7 +19,7 @@ export default {
   ios: { config: { usesNonExemptEncryption: false } },
   android: {
     package: 'app.vetobureau.mobile',
-    versionCode: 1,
+    versionCode: 2,
     adaptiveIcon: {
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundColor: light.paper,

@@ -211,8 +211,10 @@ test('本人远程代批先结案，迟到回执不能覆盖原判决', async t 
   }), /结案|不匹配/);
 });
 
+const testSignature = Buffer.alloc(64, 123).toString('base64url');
 async function grantForTest(db) {
-  await db.runAsync("INSERT INTO redemptions VALUES(?, 'XHS', '测试', 1)", 'a'.repeat(64));
+  await db.runAsync(`INSERT INTO redemptions(digest, channel, campaign, redeemed_ms, signature)
+    VALUES(?, 'XHS', '测试', 1, ?)`, 'a'.repeat(64), testSignature);
 }
 
 test('新版备份恢复合法默认章，旧版补标准章，未入编恢复只保留已盖章历史', async t => {
@@ -261,7 +263,8 @@ test('备份只迁移本人文字与配置，不携带私图、生成列、口�
   const text = await exportBackup(db);
   assert.ok(!text.includes(oldRequest.requestId));
   assert.ok(!text.includes(q.requestId));
-  assert.doesNotMatch(text, /local_photo|image_path|request_crc|request_id|due_ms|redemptions|guest|demo/);
+  assert.doesNotMatch(text, /local_photo|image_path|request_crc|request_id|due_ms|redemptions|signature|guest|demo/);
+  assert.ok(!text.includes(testSignature));
   assert.equal(JSON.parse(text).slips.length, 2);
   await importBackup(source, text, true);
   assert.equal(await exportBackup(source), text);
@@ -271,6 +274,7 @@ test('备份只迁移本人文字与配置，不携带私图、生成列、口�
   await importBackup(db, text);
   assert.equal((await db.getFirstAsync('SELECT theme FROM settings')).theme, 'light');
   assert.equal((await db.getFirstAsync('SELECT COUNT(*) n FROM redemptions')).n, 1);
+  assert.equal((await db.getFirstAsync('SELECT signature FROM redemptions')).signature, testSignature);
   assert.equal((await db.getFirstAsync('SELECT COUNT(*) n FROM slips')).n, 2);
   assert.equal((await db.getFirstAsync('SELECT COUNT(*) n FROM custom_comments')).n, 1);
   assert.equal((await db.getFirstAsync('SELECT COUNT(image_path) n FROM slips')).n, 0);
@@ -327,6 +331,7 @@ test('清空默认回到首次引导并保留核销，再次明确选择才清�
   await clearData(db);
   assert.equal(await exportBackup(db), empty);
   assert.equal((await db.getFirstAsync('SELECT COUNT(*) n FROM redemptions')).n, 1);
+  assert.equal((await db.getFirstAsync('SELECT signature FROM redemptions')).signature, testSignature);
   await importBackup(db, empty);
   await clearData(db, true);
   assert.equal(await db.getFirstAsync('SELECT * FROM redemptions'), null);

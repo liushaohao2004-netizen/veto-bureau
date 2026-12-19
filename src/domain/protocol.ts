@@ -66,7 +66,7 @@ function base64url(bytes: Uint8Array) {
   return text;
 }
 
-function decodeBase64url(payload: string): Uint8Array {
+export function decodeBase64url(payload: string): Uint8Array {
   const length = Math.floor(payload.length * 6 / 8);
   if (length > 1024) throw new ProtocolError('size');
   if (payload.length % 4 === 1) throw new ProtocolError('truncated');
