@@ -1,0 +1,9 @@
+// Keep the app's generated object paths within the limit of Ninja in CMake 3.22.1.
+// Invoke as an init script so dependencies keep their normal build settings.
+gradle.beforeProject { p ->
+    if (p.path == ':app') {
+        p.pluginManager.withPlugin("com.android.application") {
+            p.android.defaultConfig.externalNativeBuild.cmake.arguments.add("-DCMAKE_OBJECT_PATH_MAX=248")
+        }
+    }
+}

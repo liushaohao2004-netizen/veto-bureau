@@ -64,13 +64,15 @@ try {
     $env:VETO_KEY_ALIAS = $aliasName
     $env:VETO_STORE_PASSWORD = Read-Host '密钥库密码' -MaskInput
     $env:VETO_KEY_PASSWORD = $env:VETO_STORE_PASSWORD
-    .\gradlew.bat assembleRelease --no-daemon --no-configuration-cache "-Pandroid.buildToolsVersion=$buildTools"
+    .\gradlew.bat assembleRelease --no-daemon --no-configuration-cache -I ..\scripts\windows-cmake.gradle "-Pandroid.buildToolsVersion=$buildTools"
 } finally {
     $env:VETO_STORE_PASSWORD = $env:VETO_KEY_PASSWORD = $null
     $env:VETO_STORE_FILE = $env:VETO_KEY_ALIAS = $null
     Pop-Location
 }
 ```
+
+Windows 下请保留 `-I ..\scripts\windows-cmake.gradle`。它只给应用模块设置 [CMake 对象路径上限](https://cmake.org/cmake/help/latest/variable/CMAKE_OBJECT_PATH_MAX.html) 248，让 CMake 缩短手势模块生成的子目录名。若 Ninja 提示 `mkdir ... rngesturehandler_codegen ... No such file or directory`，还要确认构建父目录靠近盘符根部，避免嵌套长路径。
 
 以上命令适用于新建的 PKCS12 同密码密钥库。旧库若密钥密码不同，将 `VETO_KEY_PASSWORD` 的赋值改为 `Read-Host '密钥密码' -MaskInput`。不要在命令行参数、源码、`.env`、`gradle.properties` 或构建日志中写明文密码。
 
