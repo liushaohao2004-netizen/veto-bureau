@@ -31,7 +31,9 @@ function wav(name, duration, peak, drive, synth) {
   const inputPeak = samples.reduce((max, v) => Math.max(max, Math.abs(v)), 0);
   for (let i = 0; i < count; i++) samples[i] = Math.tanh(drive * samples[i] / inputPeak);
   const gain = 32767 * peak / Math.tanh(drive);
-  const pcm = Buffer.alloc(44 + 2 * count);
+  // Short PCM clips can drain entirely into Android's AudioTrack during preload.
+  // Keep the original audible samples and pad only the end to one second.
+  const pcm = Buffer.alloc(44 + 2 * Math.max(count, hz));
   pcm.write('RIFF', 0);
   pcm.writeUInt32LE(pcm.length - 8, 4);
   pcm.write('WAVEfmt ', 8);
@@ -43,7 +45,7 @@ function wav(name, duration, peak, drive, synth) {
   pcm.writeUInt16LE(2, 32);
   pcm.writeUInt16LE(16, 34);
   pcm.write('data', 36);
-  pcm.writeUInt32LE(2 * count, 40);
+  pcm.writeUInt32LE(pcm.length - 44, 40);
   samples.forEach((sample, i) => pcm.writeInt16LE(Math.round(sample * gain), i * 2 + 44));
   writeFileSync(new URL(name + '.wav', root), pcm);
 }

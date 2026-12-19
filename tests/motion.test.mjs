@@ -136,9 +136,14 @@ for (const [name, duration, peak, minRms, peakWindow] of [
     assert.equal(wav.readUInt32LE(40), wav.length - 44);
     assert.equal(wav.readInt16LE(44), 0);
     assert.equal(wav.readInt16LE(wav.length - 2), 0);
-    close((wav.length - 44) / 2 / 44.1, duration, 0.02);
+    const frames = Math.round(duration * 44.1);
+    const end = 44 + 2 * frames;
+    assert.equal((wav.length - 44) / 2, 44100, '预加载的音轨须足够长，避免短采样在等待盖章时耗尽');
+    assert.ok(wav.subarray(end).every(byte => byte === 0), '保护尾段必须完全静音');
+    assert.equal(wav.readInt16LE(end - 2), 0);
+    assert.ok(wav.subarray(end - 882, end).some(Boolean), '保留原始尾音');
     let max = 0, time = 0, energy = 0;
-    for (let offset = 44; offset < wav.length; offset += 2) {
+    for (let offset = 44; offset < end; offset += 2) {
       const amplitude = Math.abs(wav.readInt16LE(offset));
       energy += amplitude * amplitude;
       if (amplitude > max) {
@@ -146,8 +151,8 @@ for (const [name, duration, peak, minRms, peakWindow] of [
         time = (offset - 44) / 2 / 44.1;
       }
     }
-    const rms = Math.sqrt(energy / ((wav.length - 44) / 2)) / 32768;
-    assert.ok(rms >= minRms, `整段音轨 RMS ${rms} 低于 ${minRms}`);
+    const rms = Math.sqrt(energy / frames) / 32768;
+    assert.ok(rms >= minRms, `有效声音 RMS ${rms} 低于 ${minRms}`);
     assert.ok(max < 32767, '存在满幅或削波样本');
     assert.equal(max, Math.round(peak * 32767));
     assert.ok(time >= peakWindow[0] && time <= peakWindow[1], `峰值发生于 ${time} 毫秒`);
