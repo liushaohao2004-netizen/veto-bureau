@@ -1,4 +1,5 @@
 import { CloudContext, CloudNotice, useCloudSession } from '@/cloud/context';
+import { storage } from '@/cloud/preview';
 import { monthBounds } from '@/domain/conversion';
 import type { ReplyData } from '@/domain/protocol';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -128,7 +129,7 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={styles.root}>
-      <SQLiteProvider databaseName="veto-bureau.db" onInit={migrate}>
+      <SQLiteProvider databaseName={storage.database} onInit={migrate}>
         <BureauNavigation />
       </SQLiteProvider>
     </GestureHandlerRootView>

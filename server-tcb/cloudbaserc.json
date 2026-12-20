@@ -1,0 +1,18 @@
+{
+  "envId": "{{env.VB_ENV_ID}}",
+  "functionRoot": "dist",
+  "functions": [{
+    "name": "veto-bureau-preview",
+    "type": "HTTP",
+    "runtime": "Nodejs20.19",
+    "timeout": 12,
+    "memorySize": 256,
+    "installDependency": false,
+    "envVariables": {
+      "VB_ENV_ID": "{{env.VB_ENV_ID}}",
+      "VB_PUBLISH_KEY": "{{env.VB_PUBLISH_KEY}}",
+      "VB_RPC_PROOF": "{{env.VB_RPC_PROOF}}",
+      "VB_SIGNING_SEED": "{{env.VB_SIGNING_SEED}}"
+    }
+  }]
+}

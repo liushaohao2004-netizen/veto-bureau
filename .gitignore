@@ -21,8 +21,11 @@ signing.properties
 codes.txt
 /赠码-*.txt
 /赠码清单/
+/正式赠码/
 **/赠码-*.txt
 **/赠码清单/
+**/正式赠码/
+**/.veto-*.sql
 *.ovpn
 google-services.json
 GoogleService-Info.plist
@@ -53,3 +56,5 @@ coverage/
 expo-env.d.ts
 *.tsbuildinfo
 /promo/
+.cloudbase/
+/server-tcb/.deploy/

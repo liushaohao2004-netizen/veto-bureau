@@ -1,0 +1,8 @@
+name = "veto-bureau-redemptions"
+main = "index.ts"
+compatibility_date = "2026-05-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "veto-bureau-db"
+database_id = "04f53313-cfea-4e89-a65d-06a495973da0"

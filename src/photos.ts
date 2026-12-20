@@ -3,8 +3,9 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 import { randomUUID } from 'expo-crypto';
 import { Image } from 'react-native';
+import { storage } from './cloud/preview';
 
-const album = new Directory(Paths.document, 'products');
+const album = new Directory(Paths.document, storage.photos);
 
 export function photoUri(name: string | null) {
   return name ? new File(album, name).uri : null;

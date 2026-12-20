@@ -11,10 +11,12 @@ import type {
 } from './contracts.ts';
 
 type Identity = Pick<Session, 'user_id' | 'token' | 'public_key'> & { endpoint: string };
+type Upgrade = { sourceApi: string; sourceKey: string; targetApi: string; targetKey: string };
 type Options = {
   url: string;
   development?: boolean;
   pinnedKey?: string;
+  upgrade?: Upgrade;
   secure: {
     read(): Promise<Identity | null>;
     write(value: Identity): Promise<void>;
@@ -42,6 +44,11 @@ export function createCloudClient(db: SQLiteDatabase, options: Options) {
   const configured = /^https:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/.test(endpoint)
     || (!!options.development && /^http:\/\/[^/?#@\s]+(?:\/[^?#\s]*)?$/.test(endpoint));
   const { secure, onChange } = options;
+  // Only this signed build's exact pair of HTTPS endpoints and verification keys may share a session.
+  const route = options.upgrade;
+  const upgrade = route && !options.development && configured && route.targetApi === endpoint && route.sourceApi !== endpoint
+    && route.targetKey === options.pinnedKey && /^https:\/\//.test(route.sourceApi)
+    && /^[\w-]{43}$/.test(route.sourceKey) && /^[\w-]{43}$/.test(route.targetKey) ? route : null;
   const sendRequest = options.fetch ?? fetch;
   // Serialize authenticated actions so a recovery cannot redirect an in-flight write to a new user.
   let tail = Promise.resolve();
@@ -75,6 +82,8 @@ export function createCloudClient(db: SQLiteDatabase, options: Options) {
     }
     if (!response.ok) {
       if (session && response.status === 401) {
+        // A migration probe can precede the old account's arrival. It cannot revoke the old session.
+        if (session.endpoint !== endpoint) throw new Error('原工号尚未同步，请稍后重试');
         await secure.clear();
         await setSignature(db, session.user_id, null);
         onChange?.();
@@ -88,6 +97,18 @@ export function createCloudClient(db: SQLiteDatabase, options: Options) {
   function matches(value: Identity | null, userId: string): value is Identity {
     return !!value && value.endpoint === endpoint && value.user_id === userId
       && (!options.pinnedKey || value.public_key === options.pinnedKey);
+  }
+
+  function previous(value: Identity | null, userId: string): value is Identity {
+    return !!upgrade && !!value && value.user_id === userId && value.endpoint === upgrade.sourceApi
+      && value.public_key === upgrade.sourceKey && /^[\w-]{43}$/.test(value.token);
+  }
+
+  function validProof(session: Identity, signature: string) {
+    if (verified(session.user_id, signature, session.public_key)) return true;
+    // SQLite can commit a new proof before SecureStore records the new endpoint.
+    return !!upgrade && session.endpoint === upgrade.sourceApi
+      && verified(session.user_id, signature, upgrade.targetKey);
   }
 
   async function start(code?: string) {
@@ -109,6 +130,17 @@ export function createCloudClient(db: SQLiteDatabase, options: Options) {
     const profile = await readAccount(db);
     if (!profile) return start();
     const session = await secure.read();
+    if (upgrade && previous(session, profile.user_id)) {
+      const proof = await api<Entitlement>(session, 'entitlements');
+      if (!proof.lifetime && profile.signature && validProof(session, profile.signature)) {
+        throw new Error('正式编制尚未同步，请稍后重试');
+      }
+      const next = { ...session, endpoint, public_key: upgrade.targetKey };
+      // No new account, recovery code, queue changes or cursor reset. Either write can be retried.
+      await updateProof(next, proof);
+      await secure.write(next);
+      return next;
+    }
     if (!matches(session, profile.user_id)) throw new Error(expired);
     return session;
   }
@@ -141,7 +173,8 @@ export function createCloudClient(db: SQLiteDatabase, options: Options) {
       const account = await readAccount(db);
       if (!account?.signature) return false;
       const session = await secure.read().catch(() => null);
-      return matches(session, account.user_id) && verified(account.user_id, account.signature, session.public_key);
+      return (matches(session, account.user_id) || previous(session, account.user_id))
+        && validProof(session, account.signature);
     },
     restore: () => run(async () => await restore(await identity()) ? 'granted' : 'unavailable'),
     redeem: code => run(async () => {
@@ -216,7 +249,8 @@ export function createCloudClient(db: SQLiteDatabase, options: Options) {
   async function enqueue(source: Draft | string, friend: Friend, photo: string | null) {
     const account = await readAccount(db);
     if (!configured || !account) throw new Error('请先联网');
-    if (!matches(await secure.read(), account.user_id)) throw new Error(expired);
+    const session = await secure.read();
+    if (!matches(session, account.user_id) && !previous(session, account.user_id)) throw new Error(expired);
     const slip = typeof source === 'string'
       ? await queueExistingApproval(db, account.user_id, source, friend, photo)
       : await queueApproval(db, account.user_id, source, friend, photo);

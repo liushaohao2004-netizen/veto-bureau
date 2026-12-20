@@ -3,6 +3,8 @@
 <p align="center">想下单？先给自己递张折子。把价格换成工时，长按 650 毫秒，亲手盖下「驳回」或「准奏」。</p>
 <p align="center"><a href="https://github.com/liushaohao2004-netizen/veto-bureau/releases/latest">下载已发布的 Android 版</a> · <a href="#在-windows-上运行">本地运行</a> · <a href="RELEASE_ANDROID.md">签发 APK</a> · <a href="SPEC.md">实现规范</a></p>
 
+**2.0.1 升级提示**　直接覆盖安装，保留原应用和数据。搭子双方都升到 2.0.1 后，在「审批局 → 工号与搭子」下拉刷新。旧工号按切换时的快照迁入腾讯云，之后两个版本的好友和折子分别更新。
+
 > 「买了它，我明天就会早起做早餐。」
 >
 > 「你缺的是早起，家里那台破壁机也这么说。」
@@ -66,14 +68,18 @@ $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 
 第一次进应用可跳过薪资设置，试盖华夫饼机那一单。仅开发版可在「审批局 → 演示折子」载入三件样品。正式版刷新账本时会清理残留的演示折。
 
-真机和模拟器双机联调见 [协同服务指南](SERVER_DEPLOY.md)。正式服务和发码见 [Cloudflare Workers 与 D1 部署手册](server-cf/DEPLOY_CLOUDFLARE.md)。联网版构建前设置 HTTPS 服务地址 `EXPO_PUBLIC_API_URL` 和权益验签公钥 `EXPO_PUBLIC_ENTITLEMENT_KEY`。
+真机和模拟器双机联调见 [协同服务指南](SERVER_DEPLOY.md)。2.0.1 使用 [腾讯云服务及新码](server-tcb/README.md)，原有 DS2 码由 [Cloudflare D1](server-cf/DEPLOY_CLOUDFLARE.md) 核销。两个发码入口都默认把明码写入本机的 `正式赠码/`，请勿分享该目录。联网版构建前设置 HTTPS 服务地址 `EXPO_PUBLIC_API_URL` 和权益验签公钥 `EXPO_PUBLIC_ENTITLEMENT_KEY`。
 
 ## 验证与构建
 
-先安装根项目和两个服务的依赖。`references/` 下的预检工具需另行准备。
+先按上文安装根项目和本地服务依赖，再安装两个云端工程的依赖。`references/` 下的预检工具需另行准备。
 
 ```powershell
 npm --prefix server-cf ci
+npm --prefix server-tcb ci
+npm --prefix server-tcb test
+npm --prefix server-tcb run typecheck
+npm --prefix server-tcb run build:mobile
 npm --prefix server-cf test
 npm --prefix server-cf run typecheck
 npm test
@@ -90,7 +96,7 @@ python scripts/check-release.py dist
 | 工程部分 | 实现 |
 | --- | --- |
 | 页面和存储 | Expo SDK 58、React Native 0.88、Expo Router、TypeScript 严格模式、SQLite |
-| 协同服务 | Hono，正式环境使用 Cloudflare Workers 与 D1，本地联调使用 Node.js 24 与 node:sqlite |
+| 协同服务 | Hono、腾讯云 CloudBase 与 PostgreSQL，旧码由 Cloudflare Workers 与 D1 核销，本地联调使用 Node.js 24 与 node:sqlite |
 | 动效和声音 | Reanimated、Gesture Handler、SVG、Expo Audio、Haptics |
 | 分享 | View Shot、Image Manipulator、Media Library、Sharing |
 | 本地生成 | `node scripts/gen-icons.mjs` 重建图标和启动图，`node scripts/gen-audio.mjs` 合成三段音效 |

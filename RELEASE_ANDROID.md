@@ -1,10 +1,12 @@
 # Android 本地签发
 
-包名为 `app.vetobureau.mobile`。V2 正式版为 `2.0.0`，`android.versionCode = 3`，沿用 V1 签名证书。后续发布同步更新 `package.json` 与 `app.config.ts` 中的版本号，并递增 `android.versionCode`。以下步骤在可信的 Windows 终端、同一 PowerShell 7.4+ 会话中完成，需要 Node 24、Python 3、JDK 17 和 Android SDK 命令行工具。首次准备依赖需要网络，本地签名无需上传密钥。
+包名为 `app.vetobureau.mobile`。腾讯云版为 `2.0.1`，`android.versionCode = 4`，沿用 V1 和 2.0.0 签名证书。覆盖安装时保留原应用和数据。后续发布同步更新 `package.json` 与 `app.config.ts` 中的版本号，并递增 `android.versionCode`。以下步骤在可信的 Windows 终端、同一 PowerShell 7.4+ 会话中完成，需要 Node 24、Python 3、JDK 17 和 Android SDK 命令行工具。首次准备依赖需要网络，本地签名无需上传密钥。
 
 ## 一次性赠码
 
-**正式版使用 Cloudflare D1**，请按 [正式发码步骤](server-cf/DEPLOY_CLOUDFLARE.md#6-正式发码) 从 `server-cf/` 显式指定 `--remote`。发码前选好一个已有且仅发行人可读的仓库外目录。
+**2.0.1 新码**使用 [腾讯云发码入口](server-tcb/README.md)，双击根目录的「生成腾讯云赠码.cmd」。`DS2T` 码仅由腾讯云核销，2.0.0 用户须先升级。
+
+**原有 DS2 码**继续由 Cloudflare D1 核销，原「生成赠码.cmd」仍连接 D1。手动操作见 [原库发码步骤](server-cf/DEPLOY_CLOUDFLARE.md#6-正式发码)。不要跨库重复导入同一批码。
 
 下例仅用于 [本地联调或自行部署的 Node 服务](SERVER_DEPLOY.md)，代码会写入该服务的 `DB_PATH`，与 D1 分开保存。
 
@@ -19,12 +21,13 @@ V2 已下线静态离线码，旧版核销记录不会自动授予新账号权�
 
 ## 1. 从项目根目录准备环境
 
-联网版打包前设置线上 HTTPS 服务地址。可将权益验签公钥固定到 `EXPO_PUBLIC_ENTITLEMENT_KEY`，格式见 [协同服务指南](SERVER_DEPLOY.md)。所有 `EXPO_PUBLIC_*` 都会随客户端分发，严禁填入签名私钥、Bearer 令牌、恢复码或兑换码。服务端私钥、数据库和赠码导出目录都留在应用构建副本外。
+2.0.1 的 HTTPS 地址和验签公钥必须与 `src/cloud/release.ts` 的 `targetApi` 和 `targetKey` 一致，旧工号才能按指定来源迁移。`sourceApi` 和 `sourceKey` 用于核对旧会话。所有 `EXPO_PUBLIC_*` 都会随客户端分发，严禁填入签名私钥、Bearer 令牌、恢复码或兑换码。服务端私钥、数据库和赠码导出目录都留在应用构建副本外。
 
 ```powershell
 $env:EXPO_PUBLIC_API_URL = (Read-Host '正式 HTTPS 服务地址').TrimEnd('/')
 if ($env:EXPO_PUBLIC_API_URL -notmatch '^https://[^/]+') { throw '请使用线上 HTTPS 服务地址' }
-$env:EXPO_PUBLIC_ENTITLEMENT_KEY = Read-Host '权益验签公钥，选填'
+$env:EXPO_PUBLIC_ENTITLEMENT_KEY = Read-Host '腾讯云正式环境权益验签公钥'
+$env:EXPO_PUBLIC_TCB_PREVIEW = '0'
 ```
 
 若明确只发布离线版，跳过上述赋值并确认环境与构建配置均未设置 `EXPO_PUBLIC_API_URL`。离线包不能注册、加好友、联网审批或核销新码。

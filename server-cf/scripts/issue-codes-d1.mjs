@@ -7,12 +7,17 @@ import { randomCode } from '../src/identity.ts';
 
 const worker = realpathSync.native(join(import.meta.dirname, '..'));
 const project = existsSync(join(worker, '../app.config.ts')) ? dirname(worker) : worker;
+const allowedGiftDir = join(project, '正式赠码');
 
-function outsideProject(path) {
+function validOutputDir(path) {
   if (!path || !isAbsolute(path)) throw new Error();
   const directory = realpathSync.native(path);
   const rel = relative(project, directory);
-  if (!statSync(directory).isDirectory() || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep))) {
+  const inside = !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
+  const sameAllowed = process.platform === 'win32'
+    ? directory.toLowerCase() === allowedGiftDir.toLowerCase()
+    : directory === allowedGiftDir;
+  if (!statSync(directory).isDirectory() || (inside && !sameAllowed)) {
     throw new Error();
   }
   return directory;
@@ -31,6 +36,18 @@ function importSql(codes, channel, campaign) {
   return statements.join('\n');
 }
 
+export function parseWranglerResults(output) {
+  const trimmed = output.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Wrangler 4 remote --file writes upload progress lines to stdout before the trailing JSON array.
+    const match = /(?:^|\r?\n)(\[\s*\{[\s\S]*\])\s*$/.exec(trimmed);
+    if (!match) throw new Error();
+    return JSON.parse(match[1]);
+  }
+}
+
 function execute(file, remote, run) {
   const args = ['--no-install', 'wrangler', 'd1', 'execute', 'veto-bureau-db',
     remote ? '--remote' : '--local', '--file', file, '--yes', '--json'];
@@ -43,8 +60,8 @@ function execute(file, remote, run) {
     args.unshift(join(bin, 'npx-cli.js'));
   }
   const output = run(command, args, { cwd: worker, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
-  const results = JSON.parse(output);
-  if (!Array.isArray(results) || !results.length || !results.every(result => result.success === true)) {
+  const results = parseWranglerResults(output);
+  if (!Array.isArray(results) || !results.length || !results.every(result => result && result.success === true)) {
     throw new Error();
   }
 }
@@ -61,7 +78,7 @@ export function issueCodes(args, run = execFileSync) {
     || !/^[\p{L}\p{N}._-]{1,64}$/u.test(campaign ?? '')
     || !/^[1-9]\d{0,4}$/.test(values.count ?? '') || count > 10000) throw new Error();
 
-  const directory = outsideProject(values.out);
+  const directory = validOutputDir(values.out);
   const codes = Array.from({ length: count }, () => 'DS2-' + randomCode());
   const id = randomUUID();
   const sql = join(directory, '.veto-' + id + '.sql');
@@ -74,7 +91,7 @@ export function issueCodes(args, run = execFileSync) {
     unlinkSync(sql);
   }
   const name = '赠码-' + channel + '-' + (remote ? '正式' : '本地') + '-' + Date.now() + '-' + id + '.txt';
-  writeFileSync(join(outsideProject(directory), name), codes.join('\n') + '\n',
+  writeFileSync(join(validOutputDir(directory), name), codes.join('\n') + '\n',
     { flag: 'wx', mode: 0o600, flush: true });
   return { name, count };
 }
@@ -84,7 +101,7 @@ if (import.meta.main) {
     const { name, count } = issueCodes(process.argv.slice(2));
     console.log('已签发 ' + count + ' 枚，文件名为 ' + name);
   } catch {
-    console.error('发码未完成，请核对参数、仓库外的可写目录、Wrangler 登录状态和 D1 迁移。请勿分发未确认的批次。');
+    console.error('发码未完成，请核对参数、可写目录（项目外或项目内「正式赠码」目录）、Wrangler 登录状态和 D1 迁移。请勿分发未确认的批次。');
     console.error('用法 npm run gift -- --channel XHS --campaign spring --count 20 --out <已有目录的绝对路径> [--local|--remote]');
     process.exitCode = 1;
   }

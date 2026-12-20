@@ -5,6 +5,7 @@ import * as Clipboard from 'expo-clipboard';
 import UsersRound from 'lucide-react-native/icons/users-round';
 import ClipboardCopy from 'lucide-react-native/icons/clipboard-copy';
 import { useCloud } from '@/cloud/context';
+import { tcbPreview } from '@/cloud/preview';
 import type { Friend, Lookup } from '@/cloud/contracts';
 import { useRows } from '@/db/context';
 import { ApprovalList, type ApprovalRow } from '@/components/ApprovalList';
@@ -211,7 +212,7 @@ function AccountTools() {
             <>
               <Copy>原设备将退出，旧恢复码失效。</Copy>
               <Field
-                label="原账号恢复码"
+                label={tcbPreview ? '仅输入测试工号恢复码' : '原账号恢复码'}
                 placeholder="四组六码"
                 value={secret}
                 autoCorrect={false}

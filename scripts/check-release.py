@@ -16,7 +16,7 @@ DEMO_MARKERS = tuple(
 )
 SENSITIVE_FILES = ('.keystore', '.jks', '.p12', '.pfx', '.p8', '.pk8', '.key', '.dpapi')
 CODE = re.compile(rb'(?:XHS|KOL|TEST)(?:[- ]?[0-9A-HJKMNP-TV-Z]{6}){4}[- ]?[0-9A-HJKMNP-TV-Z]{4}'
-                  rb'|(?:XHS|KOL)-2-[A-Z0-9_-]{118}|DS2(?:-?[A-Z0-9]{6}){4}')
+                  rb'|(?:XHS|KOL)-2-[A-Z0-9_-]{118}|DS2T?(?:-?[A-Z0-9]{6}){4}')
 KEY = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----')
 
 

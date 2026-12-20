@@ -6,6 +6,7 @@ import { Directory, File } from 'expo-file-system';
 import { getDocumentAsync } from 'expo-document-picker';
 import { router } from 'expo-router';
 import { useCloud } from '@/cloud/context';
+import { tcbPreview } from '@/cloud/preview';
 import { useLedger, useRows } from '@/db/context';
 // 审批官自定义批语仅存本机，好友批复为一对一收发，无公开发布入口。preflight-ignore: IOS-AI-002
 import { addComment, clearDemos, loadDemos, removeComment, saveSettings } from '@/db/slips';
@@ -210,7 +211,7 @@ export default function Bureau() {
   }
   return (
     <Paper>
-      <Heading title="审批局" icon={Landmark} />
+      <Heading title={tcbPreview ? '审批局 · 腾讯云测试' : '审批局'} icon={Landmark} />
       <View style={styles.inset}>
         <MenuRow label="使用说明" value="含隐私说明" onPress={() => router.push('/guide')} />
         <Copy role="section" style={{ marginTop: space.section }}>批阅偏好</Copy>

@@ -4,6 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { router } from 'expo-router';
 import type { Outcome } from '@/billing/BillingProvider';
 import { useCloud } from '@/cloud/context';
+import { tcbPreview } from '@/cloud/preview';
 import { useLedger } from '@/db/context';
 import { usePaper } from '@/theme/theme';
 import { size, space } from '@/theme/tokens';
@@ -63,7 +64,7 @@ export function Membership({ onClose, onManage = onClose }: { onClose: () => voi
       ) : !lifetime && (
         <>
           <Field
-            label="正式编制兑换码"
+            label={tcbPreview ? '仅输入腾讯云测试码' : '正式编制兑换码'}
             placeholder="输入兑换码"
             value={code}
             editable={!busy}

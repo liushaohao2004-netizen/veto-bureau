@@ -12,10 +12,14 @@ import { Seal } from '@/components/motion/Seal';
 import { usePaper } from '@/theme/theme';
 import { type } from '@/theme/tokens';
 import { createCloudClient } from './client';
+import { connection, createPoller, storage, tcbPreview } from './preview';
+import { sourceApi, sourceKey, targetApi, targetKey } from './release';
 import type { Friends, Profile } from './contracts';
 
-const credential = 'bureau.session.v2';
+const { credential } = storage;
 const endpoint = process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? 'http://127.0.0.1:8787' : '');
+const pinnedKey = process.env.EXPO_PUBLIC_ENTITLEMENT_KEY;
+const tcbRelease = !__DEV__ && !tcbPreview && endpoint.trim().replace(/\/+$/, '') === targetApi && pinnedKey === targetKey;
 
 export function useCloudSession(ready: boolean) {
   const db = useSQLiteContext();
@@ -28,9 +32,8 @@ export function useCloudSession(ready: boolean) {
   const [recovery, setRecovery] = useState('');
   const [receipts, setReceipts] = useState<Slip[]>([]);
   const client = useMemo(() => createCloudClient(db, {
-    url: endpoint,
-    development: __DEV__,
-    pinnedKey: process.env.EXPO_PUBLIC_ENTITLEMENT_KEY,
+    ...connection(endpoint, pinnedKey, __DEV__),
+    upgrade: tcbRelease ? { sourceApi, sourceKey, targetApi, targetKey } : undefined,
     secure: {
       async read() {
         const value = await SecureStore.getItemAsync(credential);
@@ -59,11 +62,15 @@ export function useCloudSession(ready: boolean) {
   }, [db, revision]);
 
   const pending = useRef(0);
-  const sync = useCallback(async (full: boolean, manual = false) => {
+  const poller = useMemo(() => createPoller(db, tcbRelease), [db]);
+  const sync = useCallback(async (mode: 'full' | 'approvals' | 'poll', manual = false) => {
     pending.current++;
     if (manual) setSyncing(true);
     try {
-      await client.sync(full);
+      const action = mode === 'poll' ? await poller.next() : mode;
+      if (!action || (mode === 'poll' && AppState.currentState === 'background')) return;
+      if (mode !== 'poll') poller.start();
+      await client.sync(action === 'full');
       setError('');
     } catch (cause) {
       setError(userError(cause));
@@ -71,19 +78,18 @@ export function useCloudSession(ready: boolean) {
       pending.current--;
       if (manual) setSyncing(false);
     }
-  }, [client]);
+  }, [client, poller]);
 
   useEffect(() => {
     if (!ready || !client.configured) return;
-    let ticks = 0;
     let active = AppState.currentState !== 'background';
-    if (active) void sync(true);
+    if (active) void sync('full');
     const listener = AppState.addEventListener('change', state => {
       active = state === 'active';
-      if (active && !pending.current) void sync(true);
+      if (active && !pending.current) void sync('full');
     });
     const timer = setInterval(() => {
-      if (active && !pending.current) void sync(++ticks % 3 === 0);
+      if (active && !pending.current) void sync('poll');
     }, 5000);
     return () => {
       clearInterval(timer);
@@ -93,15 +99,15 @@ export function useCloudSession(ready: boolean) {
 
   const cloud = {
     ...client, ...cache, error, syncing,
-    retry: () => sync(true, true),
+    retry: () => sync('full', true),
     async send(...args: Parameters<typeof client.send>) {
       const slip = await client.send(...args);
-      void sync(false);
+      void sync('approvals');
       return slip;
     },
     async sendExisting(...args: Parameters<typeof client.sendExisting>) {
       const slip = await client.sendExisting(...args);
-      void sync(false);
+      void sync('approvals');
       return slip;
     },
     async recover(code: string) {

@@ -44,7 +44,7 @@ async function promptLoop(nextLine, prompt, parse, retryMessage) {
 
 async function runCloudflare(mode, customOut) {
   const remote = mode === 'cf-remote';
-  const out = customOut || join(homedir(), remote ? '剁手审批局-正式赠码' : '剁手审批局-联调赠码');
+  const out = customOut || (remote ? join(import.meta.dirname, '../正式赠码') : join(homedir(), '剁手审批局-联调赠码'));
   const today = new Date().toISOString().slice(0, 10);
   process.stdout.write(
     (remote

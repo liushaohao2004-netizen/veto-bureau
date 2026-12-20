@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempDisposableSync, readdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -100,4 +100,45 @@ test('拒绝非法发码参数、仓库内目录、链接回仓库的路径和�
     assert.equal(called, false);
   }
   assert.deepEqual(readdirSync(out), ['repo']);
+});
+
+test('远程 --file 输出含 Wrangler 上传进度前缀时仍能正常解析并导出明码', t => {
+  const { out, args } = fixture(t);
+  const prefix = [
+    '├ Checking if file needs uploading',
+    '│',
+    '├ 🌀 Uploading 04f53313-cfea-4e89-a65d-06a495973da0.1ef6197a964b1c42.sql',
+    '│ 🌀 Uploading complete.',
+    '│',
+    '',
+  ].join('\n');
+
+  for (const bad of ['not-json', JSON.stringify([{ success: false }])]) {
+    assert.throws(() => issueCodes([...args, '--remote'], () => prefix + bad));
+    assert.deepEqual(readdirSync(out), []);
+  }
+
+  const { name, count } = issueCodes([...args, '--remote'], () =>
+    prefix + JSON.stringify([{ success: true, results: [{ 'Total queries executed': 1 }], meta: { changes: 3 } }]));
+  assert.equal(count, 3);
+  assert.deepEqual(readdirSync(out), [name]);
+  const codes = readFileSync(join(out, name), 'utf8').trim().split('\n');
+  assert.equal(new Set(codes).size, 3);
+});
+
+test('允许导出到项目根目录受 gitignore 保护的「正式赠码」目录', t => {
+  const allowedDir = join(import.meta.dirname, '../../正式赠码');
+  mkdirSync(allowedDir, { recursive: true });
+  let created;
+  t.after(() => {
+    if (created) try { unlinkSync(join(allowedDir, created)); } catch {}
+  });
+  const { name, count } = issueCodes(
+    ['--channel', 'XHS', '--campaign', 'dir_check', '--count', '2', '--out', allowedDir, '--local'],
+    () => JSON.stringify([{ success: true, results: [{ 'Total queries executed': 1 }], meta: { changes: 2 } }]),
+  );
+  created = name;
+  assert.equal(count, 2);
+  const codes = readFileSync(join(allowedDir, name), 'utf8').trim().split('\n');
+  assert.equal(new Set(codes).size, 2);
 });
