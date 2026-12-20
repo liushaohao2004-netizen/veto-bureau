@@ -7,6 +7,7 @@ import Palette from 'lucide-react-native/icons/palette';
 import Package from 'lucide-react-native/icons/package';
 import type { Slip } from '@/db/types';
 import { convert } from '@/domain/conversion';
+import { categories } from '@/domain/officers';
 import { isCategory } from '@/domain/protocol';
 import { photoUri } from '@/photos';
 import { space, type } from '@/theme/tokens';
@@ -27,11 +28,12 @@ export function ProductPlate({
   slip,
   width,
 }: {
-  slip: Pick<Slip, 'title' | 'image_path' | 'category'>;
+  slip: Pick<Slip, 'title' | 'image_path' | 'category'> & { photo_data_url?: string | null };
   width?: number;
 }) {
   const [icon, ground] = plates[isCategory(slip.category) ? slip.category : 'other'];
-  const uri = photoUri(slip.image_path);
+  const uri = photoUri(slip.image_path)
+    ?? (slip.photo_data_url?.startsWith('data:image/jpeg;base64,') ? slip.photo_data_url : null);
   return uri ? (
     <PicturePlate
       ground={ground}
@@ -84,6 +86,7 @@ export function Petition({ slip, privateView }: { slip: Slip; privateView?: bool
         <View style={{ flex: 1, gap: space.xs }}>
           <Copy role="caption" muted>
             {dateLabel(slip.created_ms)} 递交
+            {slip.cloud_id && isCategory(slip.category) ? ' · ' + categories[slip.category] : ''}
           </Copy>
           <Copy role="section">{slip.title}</Copy>
           <NumberText style={type.detail}>{money(slip.price_fen)}</NumberText>

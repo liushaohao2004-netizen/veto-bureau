@@ -1,6 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
-  type StyleProp, type TextProps, type ViewStyle } from 'react-native';
+  type ScrollViewProps, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { type LucideIcon } from 'lucide-react-native';
@@ -10,7 +10,11 @@ import { useKeyboardHeight } from './useKeyboardHeight';
 
 type Block = PropsWithChildren<{ style?: StyleProp<ViewStyle> }>;
 
-export function Paper({ children, modal = false, sheet = false }: PropsWithChildren<{ modal?: boolean; sheet?: boolean }>) {
+export function Paper({ children, modal = false, sheet = false, refreshControl }: PropsWithChildren<{
+  modal?: boolean;
+  sheet?: boolean;
+  refreshControl?: ScrollViewProps['refreshControl'];
+}>) {
   const c = usePaper();
   const insets = useSafeAreaInsets();
   const { keyboardHeight, inset, onLayout, scrollProps } = useKeyboardHeight(insets.top, insets.bottom);
@@ -20,6 +24,7 @@ export function Paper({ children, modal = false, sheet = false }: PropsWithChild
     }}>
       <ScrollView
         {...scrollProps}
+        refreshControl={refreshControl}
         style={{ flex: 1 }}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.page, {

@@ -1,5 +1,12 @@
 import type { Slip } from './types.ts';
 
+export type PendingSlip = Pick<Slip, 'id' | 'title' | 'price_fen'>;
+
+export const pendingRows = `
+  SELECT id, title, price_fen FROM slips
+  WHERE origin='own' AND status='pending'
+  ORDER BY created_ms DESC, id`;
+
 export type ArchiveSlip = Pick<Slip, 'id' | 'title' | 'category' | 'image_path' | 'price_fen' | 'due_ms'> & {
   status: Exclude<Slip['status'], 'pending'>;
   event_ms: number;

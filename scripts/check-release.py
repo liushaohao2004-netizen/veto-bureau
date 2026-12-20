@@ -9,9 +9,14 @@ from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 HERMES = bytes.fromhex('c61fbc03c103191f')
+DEMO_MARKERS = tuple(
+    marker.encode(encoding)
+    for marker in ('演示折', '载入三件', '桌面迷你华夫饼机', '静音机械键盘', '周末陶艺体验课')
+    for encoding in ('utf-8', 'utf-16-le')
+)
 SENSITIVE_FILES = ('.keystore', '.jks', '.p12', '.pfx', '.p8', '.pk8', '.key', '.dpapi')
 CODE = re.compile(rb'(?:XHS|KOL|TEST)(?:[- ]?[0-9A-HJKMNP-TV-Z]{6}){4}[- ]?[0-9A-HJKMNP-TV-Z]{4}'
-                  rb'|(?:XHS|KOL)-2-[A-Z0-9_-]{118}')
+                  rb'|(?:XHS|KOL)-2-[A-Z0-9_-]{118}|DS2(?:-?[A-Z0-9]{6}){4}')
 KEY = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----')
 
 
@@ -25,7 +30,8 @@ def identifiers():
     issuer = json.loads((folder / 'issuer.json').read_text('utf-8'))
     require(isinstance(issuer, dict) and isinstance(issuer.get('publicKey'), str)
             and re.fullmatch(r'[A-Za-z0-9_-]{43}', issuer['publicKey']), '赠码验签公钥缺失或格式错误')
-    blocked = {'testing.json', 'VETO_STORE_PASSWORD', 'VETO_KEY_PASSWORD'}
+    blocked = {'testing.json', 'issued.json', 'VETO_STORE_PASSWORD', 'VETO_KEY_PASSWORD',
+               'INSERT INTO redemptions', issuer['publicKey'], 'http://127.0.0.1:8787'}
     for name, channels in [('testing', {'TEST'}), ('issued', {'KOL', 'XHS'})]:
         rows = json.loads((folder / (name + '.json')).read_text('utf-8'))
         require(isinstance(rows, list), '赠码名单格式错误')
@@ -33,11 +39,11 @@ def identifiers():
             require(isinstance(row, dict) and row.get('channel') in channels, '赠码名单渠道不符')
             require(re.fullmatch('[a-f0-9]{64}', row.get('digest', '')) and row.get('campaign'),
                     '赠码名单缺少有效摘要或批次')
+            blocked.add(row['digest'])
             if name == 'testing':
-                blocked.update([row['digest'], row['campaign']])
+                blocked.add(row['campaign'])
     encodings = ('utf-8', 'utf-16-le')
-    return ({text.encode(enc) for text in blocked for enc in encodings},
-            {issuer['publicKey'].encode(enc) for enc in encodings})
+    return {text.encode(enc) for text in blocked for enc in encodings}
 
 
 def entries(path):
@@ -64,7 +70,7 @@ def check_secrets(name, data):
 
 
 def audit(path):
-    blocked, public_keys = identifiers()
+    blocked = identifiers()
     for name, data in entries(ROOT / 'src'):
         check_secrets(name, data)
     if path.is_dir():
@@ -78,18 +84,20 @@ def audit(path):
     for name, data in entries(path):
         count += 1
         check_secrets(name, data)
+        require(not any(marker in data for marker in DEMO_MARKERS), '发现开发用演示折入口或样品')
         require(not any(token in name.encode() or token in data for token in blocked),
-                '发现测试名单引用、开发摘要、批次名或签名变量')
+                '发现旧版离线兑换、开发地址、赠码名单或签名变量')
         if name == bundle:
-            require(data.startswith(HERMES) and b'INSERT INTO redemptions' in data
+            require(data.startswith(HERMES)
                     and '剁手审批局'.encode('utf-16-le') in data, 'Android 业务包不符合预期')
-            require(any(key in data for key in public_keys), 'Android 业务包缺少当前赠码验签公钥')
+            require(all(marker in data for marker in (b'veto-bureau:lifetime:v1:', b'code_used_by_other',
+                    b'auth/bootstrap', b'bureau.session.v2', b'approval')), 'Android 业务包缺少服务端权益核验或审批同步')
             seen += 1
         if data in sounds:
             sounds.remove(data)
     require(seen == 1, '缺少或重复的 Android 业务包')
     require(not sounds, '三份音效不完整或与源码不一致')
-    print(f'通过。已检查源码和 {count} 份产物文件，确认 Android 业务包、赠码验签公钥和三份音效，未命中开发名单或敏感项。')
+    print(f'通过。已检查源码和 {count} 份产物文件，确认 Android 业务包、云端权益校验和三份音效，未命中演示折、离线授权或敏感项。')
 
 
 if __name__ == '__main__':

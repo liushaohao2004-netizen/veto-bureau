@@ -1,0 +1,10 @@
+/node_modules/
+/data/
+.env*
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+赠码-*.txt
+赠码清单/

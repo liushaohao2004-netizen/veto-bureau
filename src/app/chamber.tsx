@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Keyboard, View } from 'react-native';
+import { Keyboard, RefreshControl, View } from 'react-native';
 import Stamp from 'lucide-react-native/icons/stamp';
-import { router, useLocalSearchParams, usePreventRemove } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams, usePreventRemove } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { getRandomBytes } from 'expo-crypto';
 import { useLedger, useRows } from '@/db/context';
-import { coolSlip, prepareRequest, stampSlip } from '@/db/slips';
-import type { CustomComment, Officer, SealKey, Slip } from '@/db/types';
+import { useCloud } from '@/cloud/context';
+import type { Decision } from '@/cloud/contracts';
+import { markApprovalRead } from '@/db/cloud';
+import { coolSlip, prepareRequest, reissueSlip, requestText, stampSlip } from '@/db/slips';
+import { defaultSeal, type CustomComment, type Officer, type SealKey, type Slip } from '@/db/types';
 import { chooseComment, officers } from '@/domain/officers';
 import { usePaper } from '@/theme/theme';
 import { size, space } from '@/theme/tokens';
-import { Paper, Sheet } from '@/components/paper';
+import { CapsuleButton, Paper, Sheet } from '@/components/paper';
 import { Heading } from '@/components/paper/Journal';
 import {
   Action,
@@ -19,14 +22,14 @@ import {
   Copy,
   Dialog,
   Field,
-  MenuRow,
   Notice,
   styles,
   useJob,
   userError,
 } from '@/components/paper/Controls';
 import { dateLabel, Petition } from '@/components/Product';
-import { Exchange, SendCode } from '@/components/Exchange';
+import { Exchange } from '@/components/Exchange';
+import { FriendApprovalDialog } from '@/components/FriendPicker';
 import { Verdict } from '@/components/Verdict';
 import { SealCabinet } from '@/components/SealCabinet';
 import { DrumBalance, PreviewSlide, sealNames, StampControls } from '@/components/motion';
@@ -36,26 +39,125 @@ function leave() {
   else router.replace('/');
 }
 
-function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void }) {
+function edit(id: string) {
+  Keyboard.dismiss();
+  router.push({ pathname: '/new-slip', params: { id } });
+}
+
+function SentSlip({ slip }: { slip: Slip }) {
+  const c = usePaper();
+  const { error, retry, configured } = useCloud();
+  const { run, busy, message } = useJob();
+  const queued = slip.sync_state === 'queued';
+  const refresh = () => run(retry);
+  return (
+    <Paper modal refreshControl={configured ? (
+      <RefreshControl refreshing={busy} onRefresh={refresh} tintColor={c.ink} colors={[c.sketchInk]} />
+    ) : undefined}>
+      <Heading
+        title={queued ? '等待送达' : '等待好友批阅'}
+        context={slip.friend_name ?? undefined}
+        icon={Stamp}
+        action={<Close onClose={leave} />}
+      />
+      <Sheet style={{ padding: space.side }}>
+        <Petition slip={slip} />
+      </Sheet>
+      <View style={styles.group}>
+        {!configured && <Copy muted>本机模式</Copy>}
+        <Notice message={message || error} />
+        {configured && <CapsuleButton
+          label={busy ? '正在同步' : queued || error ? '重试同步' : '刷新批复'}
+          disabled={busy}
+          onPress={refresh}
+        />}
+      </View>
+    </Paper>
+  );
+}
+
+function RequestImage({ slip, onManual }: { slip: Slip; onManual: () => void }) {
+  const db = useSQLiteContext();
+  const { refresh } = useLedger();
+  const [attempt, setAttempt] = useState(0);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (slip.request_id) return;
+    let active = true;
+    async function prepare() {
+      try {
+        await prepareRequest(db, slip.id, getRandomBytes(12));
+        // Re-read the committed id and checksum before enabling share or receipt matching.
+        if (active) await refresh();
+      } catch (cause) {
+        if (active) setError(userError(cause));
+      }
+    }
+    void prepare();
+    return () => { active = false; };
+  }, [attempt, db, refresh, slip.id, slip.request_id]);
+
+  if (!slip.request_id && !error) return <Copy muted style={styles.inset}>正在制图</Copy>;
+  let text = '';
+  let failure = error;
+  if (slip.request_id) {
+    try {
+      text = requestText(slip);
+    } catch (cause) {
+      failure = userError(cause);
+    }
+  }
+  if (!text) {
+    return (
+      <View style={styles.group}>
+        <Notice message={failure} />
+        {!slip.request_id && <CapsuleButton label="重新制图" onPress={() => {
+          setError('');
+          setAttempt(value => value + 1);
+        }} />}
+        <Action label="手动记下决定" onPress={onManual} />
+      </View>
+    );
+  }
+  return (
+    <>
+      <Verdict slip={slip} requestText={text} />
+      <Exchange currentId={slip.id} requestText={text} onManual={onManual} />
+    </>
+  );
+}
+
+function Review({ slip, finish, holding, setHolding, returned, share }: {
+  slip: Slip;
+  finish: (value: Slip) => void;
+  holding: boolean;
+  setHolding: (holding: boolean) => void;
+  returned: boolean;
+  share: () => void;
+}) {
   const db = useSQLiteContext();
   const c = usePaper();
   const { summary: s, refresh, lifetime, reply, setReply } = useLedger();
   const { run, busy, message, setMessage } = useJob();
-  const [holding, setHolding] = useState(false);
+  const { decide, configured } = useCloud();
+  const [retryDecision, setRetryDecision] = useState<Decision>();
   const locked = busy || holding;
-  usePreventRemove(holding);
+  usePreventRemove(holding || (busy && !!retryDecision));
   const guest = slip.origin === 'guest';
+  const received = guest && !!slip.cloud_id;
   const own = slip.origin === 'own';
+  const editable = own && slip.sync_state === null;
   const [officer, setOfficer] = useState<Officer>(slip.officer ?? s.officer);
   const [manual, setManual] = useState('');
   const [method, setMethod] = useState(slip.method);
   const receipt =
-    own && method === 'remote' && reply && slip.request_id && reply.requestId === slip.request_id
+    own && method === 'remote' && reply && reply.requestId === slip.request_id && reply.requestCrc === slip.request_crc
       ? reply
       : null;
   const [override, setOverride] = useState<SealKey>();
-  const seal = lifetime ? override ?? s.seal : 'standard';
-  const [panel, setPanel] = useState<'paste' | 'picture' | 'seal' | 'officer' | null>(null);
+  const seal = defaultSeal(override ?? s.seal, lifetime);
+  const [panel, setPanel] = useState<'seal' | 'officer' | null>(null);
   const result = useRef<Slip | null>(null);
   const [credit, setCredit] = useState(0);
   const local = method === 'local';
@@ -83,59 +185,67 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
         lifetime ? custom.map((row) => row.body) : [],
       )
     : receipt?.comment ?? manual;
-  const context = guest
-    ? '好友请示 · 不计入你的账本'
+  const context = received
+    ? slip.friend_name + ' 的请示'
+    : guest
+    ? '好友请示'
     : !own
-    ? '体验折 · 不计入账本'
+    ? '体验折'
     : method === 'face'
-    ? '请把手机递给对方'
+    ? '面对面'
     : receipt
-    ? '请核对批复，再长按确认'
-    : '剁手审批局';
+    ? '批复待确认'
+    : remote ? '发图问朋友' : sealNames[seal];
   const dismiss = () => setPanel(null);
-
-  if (panel === 'picture')
-    return (
-      <Paper modal>
-        <Heading title="请示图" icon={Stamp} action={<Close onClose={dismiss} />} />
-        <Verdict slip={slip} />
-      </Paper>
-    );
 
   const petition = <Petition slip={slip} privateView={guest || method === 'face'} />;
 
   return (
-    <Paper modal>
+    <Paper modal key={remote ? 'request' : 'review'}>
       <Heading
-        title={guest || method === 'face' ? '请你盖章' : '盖章法庭'}
+        title={remote ? '消费请示图' : received || (!guest && method !== 'face') ? '盖章法庭' : '请你盖章'}
         icon={Stamp}
         context={context}
         action={
-          <Close
-            onClose={() => {
-              if (!locked) leave();
-            }}
-          />
+          <View style={styles.line}>
+            {editable && <Action label="编辑" disabled={locked} onPress={() => edit(slip.id)} />}
+            <Close onClose={() => { if (!locked) leave(); }} />
+          </View>
         }
       />
+      {returned && (
+        <View style={styles.inset}>
+          <Notice message="未送达，已转回本机" />
+        </View>
+      )}
+      {remote && <RequestImage
+        key={slip.request_id}
+        slip={slip}
+        onManual={() => {
+          Keyboard.dismiss();
+          setMethod('proxy');
+        }}
+      />}
       <View
         style={[styles.wrap, styles.inset, {
-          marginTop: -space.pad, marginBottom: space.sm, justifyContent: 'space-between',
+          marginTop: remote || returned ? space.xs : -space.pad, marginBottom: space.sm,
+          justifyContent: remote ? 'space-evenly' : 'space-between',
         }]}
       >
-        <Action
+        {!remote && <Action
           icon={<Stamp color={c.ink} size={size.icon} strokeWidth={size.stroke} />}
-          label={'换章 · ' + sealNames[seal]}
+          label="换章"
           underline
           disabled={locked}
           onPress={() => {
             Keyboard.dismiss();
             setPanel('seal');
           }}
-        />
-        {own && method !== 'face' && (
+        />}
+        {editable && <Action label="请好友帮批" disabled={locked} onPress={share} />}
+        {editable && method !== 'face' && (
           <Action
-            label="关进 48 小时冷静柜"
+            label="放入冷静柜"
             disabled={locked}
             onPress={() =>
               run(async () => {
@@ -151,21 +261,7 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
           <Action label="换审批官" disabled={locked} onPress={() => setPanel('officer')} />
         )}
       </View>
-      {remote ? (
-        <>
-          <Sheet style={{ padding: space.pad }}>{petition}</Sheet>
-          <View style={styles.group}>
-            <Copy role="section">发微信，等对方盖章</Copy>
-            <Copy muted>
-              口令含商品名、价格、分类、时间和理由，不含工资和照片。对方在批阅台粘贴后，把批复口令发回来。
-            </Copy>
-            <SendCode make={() => prepareRequest(db, slip.id, getRandomBytes(12))} />
-            <MenuRow label="粘贴对方的批复" onPress={() => setPanel('paste')} />
-            <MenuRow label="对方没装？发请示图" onPress={() => setPanel('picture')} />
-            <MenuRow label="录入微信回复并代批" onPress={() => setMethod('proxy')} />
-          </View>
-        </>
-      ) : (
+      {!remote && (
         <>
           <StampControls
             petition={petition}
@@ -175,13 +271,30 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
             muted={!!s.muted}
             vetoOnly={receipt?.decision === 'vetoed'}
             approveOnly={receipt?.decision === 'approved'}
-            disabled={busy || (method === 'proxy' && !manual.trim())}
+            disabled={busy || (received && !configured)}
             onBusyChange={(flag) => {
               if (flag) Keyboard.dismiss();
               setHolding(flag);
             }}
             onCommit={async (decision, angle) => {
-              if (receipt && decision !== receipt.decision) throw new Error('请按对方的批复确认。');
+              if (received) {
+                setMessage('回传中');
+                setRetryDecision(undefined);
+                const ruling = {
+                  decision,
+                  comment: note.trim(),
+                  seal,
+                  angle_deg: angle,
+                  decided_ms: Date.now(),
+                };
+                result.current = await decide(slip, ruling).catch(error => {
+                  setMessage(userError(error));
+                  setRetryDecision(ruling);
+                  throw error;
+                });
+                return;
+              }
+              if (receipt && decision !== receipt.decision) throw new Error('批复不一致');
               result.current = await stampSlip(db, slip.id, {
                 decision,
                 angle,
@@ -201,7 +314,7 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
                 .then((row) => {
                   if (row && row.status !== 'pending') finish(row);
                 })
-                .catch(() => setMessage('请重新打开折子核对状态。'));
+                .catch(() => setMessage('请重开折子'));
             }}
             onCredit={() => setCredit(slip.price_fen)}
             onPreview={() => {
@@ -216,24 +329,28 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
               {local
                 ? officers[officer] + '批注'
                 : receipt
-                ? '异地批复 · ' + (receipt.decision === 'vetoed' ? '驳回' : '准奏')
+                ? '朋友批复 · ' + (receipt.decision === 'vetoed' ? '驳回' : '准奏')
                 : method === 'proxy'
-                ? '远程代批章'
+                ? '手动记录'
                 : '亲笔批语'}
             </Copy>
             {byHand ? (
               <Field
-                label={method === 'proxy' ? '录入微信回复' : '给对方留句话'}
+                label={method === 'proxy' ? '对方原话 · 选填' : '留言'}
                 value={manual}
                 editable={!locked}
-                onChangeText={setManual}
-                placeholder={method === 'proxy' ? '请填写原话' : '已阅'}
+                onChangeText={value => {
+                  setManual(value);
+                  setRetryDecision(undefined);
+                }}
+                placeholder={method === 'proxy' ? '微信好友批复' : '已阅'}
               />
             ) : (
               <Copy role="note">{note || '已阅。'}</Copy>
             )}
           </StampControls>
           <View style={[styles.inset, { marginTop: space.gap }]}>
+            {received && !configured && <Copy role="caption" muted>本机模式</Copy>}
             {own && method !== 'face' && (
               <View style={[styles.wrap, { justifyContent: 'space-between' }]}>
                 <Copy role="caption" muted>
@@ -257,14 +374,26 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
                 </View>
               </View>
             )}
-            {receipt && <Action label="暂不采纳这份批复" disabled={locked} onPress={() => setReply(null)} />}
+            {receipt && <Action label="暂不采纳" disabled={locked} onPress={() => setReply(null)} />}
             {method === 'proxy' && (
-              <Action label="改用异地口令" disabled={locked} onPress={() => setMethod('remote')} />
+              <Action label="返回请示图" disabled={locked} onPress={() => {
+                Keyboard.dismiss();
+                setMethod('remote');
+              }} />
             )}
           </View>
         </>
       )}
       <Notice message={message} />
+      {retryDecision && retryDecision.seal === seal && !holding && (
+        <View style={styles.inset}>
+          <CapsuleButton
+            label={busy ? '回传中' : retryDecision.decision === 'vetoed' ? '重发驳回' : '重发准奏'}
+            disabled={busy}
+            onPress={() => run(async () => finish(await decide(slip, retryDecision)))}
+          />
+        </View>
+      )}
       {panel === 'officer' && (
         <Dialog title="请谁来批" onClose={dismiss}>
           <Choices
@@ -283,29 +412,41 @@ function Review({ slip, finish }: { slip: Slip; finish: (value: Slip) => void })
           value={seal}
           onClose={dismiss}
           onSelect={next => {
+            setRetryDecision(undefined);
             setOverride(next);
             dismiss();
           }}
         />
       )}
-      {panel === 'paste' && <Exchange currentId={slip.id} onClose={dismiss} />}
     </Paper>
   );
 }
 
 export default function Chamber() {
   const db = useSQLiteContext();
+  const focused = useIsFocused();
+  const { profile } = useCloud();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { summary, reply, setReply } = useLedger();
+  const { summary, refresh, reply, setReply } = useLedger();
   const [slip, setSlip] = useState<Slip | null>();
   const [opened, setOpened] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [returnedId, setReturnedId] = useState<string>();
+  const [sharing, setSharing] = useState<string>();
+  const { run, busy, message } = useJob();
+  usePreventRemove(busy);
   const cooling = slip?.status === 'cooling';
+  const inFlight = slip?.status === 'pending' && !!slip.sync_state;
   useEffect(() => {
-    if (slip && !cooling && !(reply && !slip.request_id && slip.status === 'pending')) return;
+    // Refresh edited rows on return, but don't replace the stage mid-stamp.
+    if (!focused || holding) return;
     let alive = true;
     db.getFirstAsync<Slip>('SELECT * FROM slips WHERE id=?', id ?? '')
       .then((row) => {
-        if (alive) setSlip(row);
+        if (!alive) return;
+        if (inFlight && row && row.status !== 'pending') setOpened(true);
+        if (inFlight && row?.status === 'pending' && !row.sync_state) setReturnedId(row.id);
+        setSlip(row);
       })
       .catch(() => {
         if (alive) setSlip(null);
@@ -313,32 +454,65 @@ export default function Chamber() {
     return () => {
       alive = false;
     };
-  }, [db, id, cooling, summary, reply, slip?.id]);
+  }, [db, id, cooling, summary, reply, focused, inFlight, holding]);
+  const wrongAccount = slip?.origin === 'guest' && !!slip.cloud_id && slip.cloud_user_id !== profile?.user_id;
+  const unread = inFlight && !wrongAccount && slip.id === id && slip.origin === 'guest' && slip.read_ms === null;
+  useEffect(() => {
+    if (unread) void markApprovalRead(db, id).catch(() => {});
+  }, [db, id, unread]);
   useEffect(() => () => setReply(null), [setReply]);
-  if (!slip)
+  if (!slip || slip.id !== id || wrongAccount)
     return (
       <Paper modal>
         <Heading
-          title={slip === null ? '未找到这张折子' : '正在开卷…'}
+          title={slip === null || wrongAccount ? '未找到折子' : '正在开卷'}
           icon={Stamp}
           action={<Close onClose={leave} />}
         />
       </Paper>
     );
+  if (inFlight && slip.origin === 'own') return <SentSlip slip={slip} />;
+  const editable = slip.origin === 'own' && slip.sync_state === null && (cooling || slip.status === 'pending');
+  const share = () => {
+    Keyboard.dismiss();
+    setSharing(slip.id);
+  };
+  const picker = editable && sharing === slip.id && (
+    <FriendApprovalDialog
+      slip={slip}
+      onClose={() => setSharing(undefined)}
+      onSent={queued => {
+        setSharing(undefined);
+        setReply(null);
+        setSlip(queued);
+      }}
+    />
+  );
   if (slip.status === 'pending')
     return (
-      <Review
-        key={slip.id}
-        slip={slip}
-        finish={(next) => {
-          setOpened(true);
-          setSlip(next);
-        }}
-      />
+      <>
+        <Review
+          key={slip.id}
+          slip={slip}
+          holding={holding}
+          setHolding={setHolding}
+          returned={returnedId === slip.id}
+          share={share}
+          finish={(next) => {
+            setOpened(true);
+            setSlip(next);
+          }}
+        />
+        {picker}
+      </>
     );
   const content = (
     <Paper modal>
-      <Heading title={cooling ? '冷静柜中' : '红头批复单'} icon={Stamp} action={<Close onClose={leave} />} />
+      <Heading
+        title={cooling ? '冷静柜中' : '红头批复单'}
+        icon={Stamp}
+        action={<Close onClose={() => { if (!busy) leave(); }} />}
+      />
       {cooling ? (
         <>
           <Sheet style={{ padding: space.side }}>
@@ -346,8 +520,26 @@ export default function Chamber() {
           </Sheet>
           <View style={styles.group}>
             <Copy role="section">{dateLabel(slip.due_ms!)} 出柜</Copy>
-            <Copy muted>到时会送回批阅台，买不买，留到那天再定。</Copy>
+            {editable && (
+              <>
+                <CapsuleButton
+                  label="重新放回待批"
+                  disabled={busy}
+                  onPress={() => run(async () => {
+                    const pending = await reissueSlip(db, slip.id);
+                    setSlip(pending);
+                    await refresh();
+                  })}
+                />
+                <View style={[styles.wrap, { justifyContent: 'space-around' }]}>
+                  <Action label="请好友帮批" underline disabled={busy} onPress={share} />
+                  <Action label="编辑折子" disabled={busy} onPress={() => edit(slip.id)} />
+                </View>
+                <Notice message={message} />
+              </>
+            )}
           </View>
+          {picker}
         </>
       ) : (
         <>

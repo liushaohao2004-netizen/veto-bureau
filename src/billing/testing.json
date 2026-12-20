@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "channel": "TEST",
+    "digest": "2ed58c595e04f0b1fa24d534ee85f015b09a96ab16352033a2e239d94df7e296",
+    "campaign": "v1-recording-preview"
+  },
+  {
+    "channel": "TEST",
+    "digest": "c135d4f97c4eb346052e06f7a6751318756427cf574b3467531ef4c0418e3537",
+    "campaign": "输入体验_安卓17"
+  }
+]

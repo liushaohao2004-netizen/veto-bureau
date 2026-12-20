@@ -1,5 +1,7 @@
-import { useRef, useState, type ReactNode, type ComponentRef, type RefObject } from 'react';
+import { useMemo, useRef, useState, type ReactNode, type ComponentRef, type RefObject } from 'react';
 import { View, Text, Image, PixelRatio, Share, useWindowDimensions } from 'react-native';
+import Svg, { Path, Polyline } from 'react-native-svg';
+import * as Clipboard from 'expo-clipboard';
 import { File } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as MediaLibrary from 'expo-media-library';
@@ -8,12 +10,13 @@ import { captureRef, releaseCapture } from 'react-native-view-shot';
 import { useLedger } from '@/db/context';
 import { replyText } from '@/db/slips';
 import type { Slip } from '@/db/types';
+import { encodeQrMessage, parseQrOrText } from '@/domain/protocol';
+import { codeBottom, codeLabelHeight, codeRight, receiptCode } from '@/domain/receiptCode';
 import { exactVerdictPng, verdictSubtitle, verdictWidth } from '@/domain/verdict';
 import { officers } from '@/domain/officers';
 import { usePaper } from '@/theme/theme';
-import { depth, size, space, type } from '@/theme/tokens';
+import { dark, depth, light, size, space, type } from '@/theme/tokens';
 import { Seal } from './motion';
-import { SendCode } from './Exchange';
 import { CapsuleButton } from './paper';
 import { Action, Choices, Copy, MenuRow, Notice, styles, useJob } from './paper/Controls';
 import { money } from './paper/Journal';
@@ -48,14 +51,41 @@ function caseNumber(slip: Slip) {
   return '剁审字〔' + slip.case_year + '〕第 ' + String(slip.case_no).padStart(3, '0') + ' 号';
 }
 
+type Code = ReturnType<typeof receiptCode>;
+
+function ReceiptMark({ code, request, tall, dp }: { code: Code; request: boolean; tall: boolean; dp: number }) {
+  const c = usePaper();
+  const { edge, path } = code;
+  const mid = Math.floor(edge / 2);
+  return (
+    <View style={{ position: 'absolute', right: codeRight * dp, bottom: codeBottom(tall) * dp }}>
+      {/* Svg truncates numeric dp dimensions. Let Yoga preserve the exact physical pixel grid. */}
+      <View style={{ width: edge * dp, height: edge * dp, backgroundColor: light.sticker }}>
+        <Svg width="100%" height="100%" viewBox={`0 0 ${edge} ${edge}`}>
+          <Path d={path} fill={dark.paper} />
+          <Polyline
+            points={`3,12 3,3 ${mid},2 ${edge - 3},3 ${edge - 2},${mid} ${edge - 3},${edge - 3} ${mid},${edge - 2} 3,${edge - 3} 2,${mid} 3,16`}
+            fill="none" stroke={light.secondary} strokeWidth={1.5} strokeLinecap="round" />
+        </Svg>
+      </View>
+      <Text allowFontScaling={false} style={[type.label, {
+        height: codeLabelHeight * dp, lineHeight: codeLabelHeight * dp, fontSize: 26 * dp,
+        letterSpacing: 5 * dp, textAlign: 'center', includeFontPadding: false, color: c.secondary,
+      }]}>{request ? '识图收折' : '识图收批复'}</Text>
+    </View>
+  );
+}
+
 function Document({
   slip,
+  code,
   showHours,
   tall,
   target,
   ready,
 }: {
   slip: Slip;
+  code: Code | null;
   showHours: boolean;
   tall: boolean;
   target: RefObject<ComponentRef<typeof View> | null>;
@@ -124,7 +154,7 @@ function Document({
             width: verdictWidth * dp,
             height: h * dp,
             paddingHorizontal: 76 * dp,
-            paddingVertical: (tall ? 108 : 66) * dp,
+            paddingVertical: codeBottom(tall) * dp,
             backgroundColor: c.sticker,
             justifyContent: 'space-between',
           }}
@@ -175,25 +205,36 @@ function Document({
             {line((request ? '申请 ' : veto ? '省下 ' : '花费 ') + money(slip.price_fen), 110)}
             {line(verdictSubtitle(slip, showHours), 58)}
           </View>
-          <View
-            style={{ gap: 20 * dp, borderTopWidth: 3 * dp, borderColor: c.hairline, paddingTop: 26 * dp }}
-          >
-            {line(request ? '申请人陈述' : signer + ' · 批注', 34, 1, true, false)}
-            {line(note, [...note].length > 60 ? 35 : 48, tall ? 6 : 4)}
+          <View style={code ? {
+            minHeight: (code.edge + codeLabelHeight + 24) * dp,
+            paddingRight: (code.edge + 32) * dp, justifyContent: 'space-between', gap: 14 * dp,
+            borderTopWidth: 3 * dp, borderColor: c.hairline, paddingTop: 21 * dp,
+          } : { display: 'contents' }}>
+            <View style={code ? { gap: 14 * dp } : {
+              gap: 20 * dp, borderTopWidth: 3 * dp, borderColor: c.hairline, paddingTop: 26 * dp,
+            }}>
+              {line(request ? '申请人陈述' : signer + ' · 批注', 34, 1, true, false)}
+              {line(note, [...note].length > 60 ? (code ? 27 : 35) : 48, code ? 7 : tall ? 6 : 4)}
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              {line('个人消费模拟 · 仅供娱乐', code ? 26 : 31, 1, true, false)}
+              {!lifetime && line('剁手审批局', code ? 28 : 34, 1, true)}
+            </View>
           </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-            {line('个人消费模拟 · 仅供娱乐', 31, 1, true, false)}
-            {!lifetime && line('剁手审批局', 34, 1, true)}
-          </View>
+          {code && <ReceiptMark {...{ code, request, tall, dp }} />}
         </View>
       </View>
     </View>
   );
 }
 
-export function Verdict({ slip }: { slip: Slip }) {
+export function Verdict({ slip, requestText }: { slip: Slip; requestText?: string }) {
   const request = slip.status === 'pending';
   const guest = slip.origin === 'guest';
+  const reply = guest && !slip.cloud_id && slip.request_id && slip.request_crc &&
+    (slip.status === 'approved' || slip.status === 'vetoed') ? replyText(slip) : null;
+  const legacy = request && slip.origin === 'own' && !slip.sync_state ? requestText : reply;
+  const code = useMemo(() => legacy ? receiptCode(encodeQrMessage(parseQrOrText(legacy))) : null, [legacy]);
   const [tall, setTall] = useState(false);
   const [hide, setHide] = useState(true);
   const [ready, setReady] = useState(false);
@@ -229,14 +270,14 @@ export function Verdict({ slip }: { slip: Slip }) {
           } catch {
             /* A limited host may have no MediaStore access. */
           }
-          setMessage('当前无法写入相册，已改用系统分享。');
+          setMessage('已转系统分享');
         }
         try {
           if (!(await Sharing.isAvailableAsync())) throw new Error('无图片分享应用');
           await Sharing.shareAsync(uri, { mimeType: 'image/png', dialogTitle: '分享' + name });
           shared = true;
         } catch {
-          setMessage('这台手机暂时无法分享图片，已改用文字。');
+          setMessage('已转文字分享');
           await Share.share({
             message:
               name +
@@ -262,10 +303,14 @@ export function Verdict({ slip }: { slip: Slip }) {
   }
   return (
     <View style={{ gap: space.sm }}>
-      {guest && <SendCode reply make={async () => replyText(slip)} />}
+      {!!slip.cloud_id && (
+        <Copy role="row" style={[styles.inset, { marginBottom: space.sm }]}>
+          {guest ? '批复已回传给 ' + slip.friend_name : slip.friend_name + ' 已批阅'}
+        </Copy>
+      )}
       <Document
         key={height}
-        {...{ slip, target, tall }}
+        {...{ slip, target, tall, code }}
         ready={() => setReady(true)}
         showHours={!hide}
       />
@@ -284,7 +329,6 @@ export function Verdict({ slip }: { slip: Slip }) {
         {!guest && (
           <MenuRow
             label="隐藏工时"
-            value="避免反推时薪"
             toggle={hide}
             onPress={() => {
               setMessage('');
@@ -297,7 +341,16 @@ export function Verdict({ slip }: { slip: Slip }) {
           <Action label="存到相册" disabled={busy || !ready} onPress={() => output(true)} underline />
           <CapsuleButton label={'分享' + name} disabled={busy || !ready} onPress={() => output(false)} />
         </View>
-        {request && <Copy muted>发给对方后，把回复填到「远程代批」里。图上不带商品照片。</Copy>}
+        {reply && (
+          <Action
+            label="复制文字口令"
+            disabled={busy}
+            onPress={() => run(async () => {
+              if (!await Clipboard.setStringAsync(reply)) throw new Error('复制失败');
+              setMessage('口令已复制');
+            })}
+          />
+        )}
       </View>
     </View>
   );

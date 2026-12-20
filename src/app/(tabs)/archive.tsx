@@ -1,9 +1,9 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { G, Path, Rect } from 'react-native-svg';
 import Archive from 'lucide-react-native/icons/archive';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { NumberText, Squiggle } from '@/components/paper';
 import { Copy, styles as controls } from '@/components/paper/Controls';
 import { Heading, money } from '@/components/paper/Journal';
@@ -12,7 +12,6 @@ import { useRows, useSummary } from '@/db/context';
 import {
   archiveRows,
   impulseBuckets,
-  minSamples,
   summarizeImpulse,
   type ArchiveSlip,
   type Bucket,
@@ -22,11 +21,11 @@ import { size, space, type } from '@/theme/tokens';
 
 const filters = { all: '全部', vetoed: '已驳回', approved: '已准奏', cooling: '冷静柜中' };
 type Filter = keyof typeof filters;
-const empty = {
-  all: '盖过章或进了冷静柜，折子就会收在这里。',
-  vetoed: '还没有驳回过折子。',
-  approved: '还没有准奏过折子。',
-  cooling: '这里空着。入柜满 48 小时，折子会回到批阅台。',
+const empty: Record<Filter, string> = {
+  all: '暂无档案',
+  vetoed: '暂无驳回',
+  approved: '暂无准奏',
+  cooling: '冷静柜空着',
 };
 
 function FilterBar({ value, select }: { value: Filter; select: (next: Filter) => void }) {
@@ -66,16 +65,7 @@ function ImpulseTimes() {
   const c = usePaper();
   const buckets = useRows<Bucket>(impulseBuckets);
   const { peak, total, counts } = summarizeImpulse(buckets);
-  if (!total) return null;
-  if (!peak) {
-    return (
-      <Copy role="aside" muted style={styles.insight}>
-        {total < minSamples
-          ? `再递 ${minSamples - total} 份，就能看看什么时候最容易心动。`
-          : '各时段递交的折子一样多，还看不出高峰。'}
-      </Copy>
-    );
-  }
+  if (!peak) return null;
   return (
     <View style={styles.insight}>
       <View style={styles.chartLine}>
@@ -114,7 +104,7 @@ function ImpulseTimes() {
         </View>
       </View>
       <Copy role="caption" muted style={type.tabular}>
-        你递的 {total} 份折子里，{peak.count} 份在这两小时，占 {peak.percent}%。
+        {peak.count} / {total} 张 · 占比 {peak.percent}%
       </Copy>
     </View>
   );
@@ -200,7 +190,11 @@ export default function ArchiveScreen() {
   const safe = useSafeAreaInsets();
   const { height, fontScale } = useWindowDimensions();
   const compact = height < 500 || fontScale > 1.5;
+  const { filter: requested, ts } = useLocalSearchParams<{ filter?: Filter; ts?: string }>();
   const [filter, select] = useState<Filter>('all');
+  useLayoutEffect(() => {
+    if (typeof requested === 'string' && Object.hasOwn(filters, requested)) select(requested);
+  }, [requested, ts]);
   const { approved, vetoed, cooling } = useSummary();
   const entries = useRows<ArchiveSlip>(archiveRows);
   const loading = approved + vetoed + cooling > 0 && !entries.length;
@@ -224,12 +218,12 @@ export default function ArchiveScreen() {
         <Heading
           title="红头档案"
           icon={Archive}
-          context={`已结案 ${vetoed + approved} 份  ·  冷静中 ${cooling} 份`}
+          context={`已结案 ${vetoed + approved} · 冷静中 ${cooling}`}
         />
         {!compact && <ImpulseTimes />}
         <FilterBar value={filter} select={select} />
         <FlatList
-          key={filter}
+          key={filter + (ts ?? '')}
           data={rows}
           renderItem={renderRow}
           keyExtractor={keyOf}
@@ -239,7 +233,7 @@ export default function ArchiveScreen() {
           ListEmptyComponent={
             loading ? (
               <Copy muted style={styles.insight}>
-                正在翻阅档案…
+                读取中…
               </Copy>
             ) : (
               <EmptyArchive filter={filter} />

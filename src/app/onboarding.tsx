@@ -27,11 +27,10 @@ export default function Introduction() {
         <View style={styles.form}>
           <View style={[styles.line, { justifyContent: 'space-between' }]}>
             <Copy role="detail" style={{ flex: 1 }}>
-              你的时间{'\n'}值多少钱？
+              我的时薪
             </Copy>
             <StampSketch width={118} />
           </View>
-          <Copy muted>工资只留在这台手机。填个大概，就能看出每笔心动要花多少工时。</Copy>
           <SalaryEditor
             intro
             save={async (values) => {
@@ -45,7 +44,7 @@ export default function Introduction() {
         <View style={styles.form}>
           <View style={styles.line}>
             <Copy role="detail" style={{ flex: 1 }}>
-              省下的钱，{'\n'}想留给什么？
+              第一个心愿
             </Copy>
             <CoinSketch />
           </View>
@@ -60,11 +59,8 @@ export default function Introduction() {
       )}
       {step === 3 && (
         <>
-          <Copy role="detail" style={styles.inset}>
-            先盖一枚驳回章
-          </Copy>
-          <Copy muted style={[styles.inset, { marginVertical: space.pad }]}>
-            练习一次，松手就能取消。这笔不记入账本。
+          <Copy role="detail" style={[styles.inset, { marginBottom: space.pad }]}>
+            试盖驳回章
           </Copy>
           <View>
             <StampControls

@@ -1,101 +1,168 @@
-import { createHash, randomBytes, sign } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+// The Windows shortcut issues official single-use codes into Cloudflare D1 (--cf)
+// while keeping the legacy local SQLite mode for USB dev tests.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { parseArgs } from 'node:util';
-import { digestCode, isChannel, issueCode } from '../src/domain/redemption.ts';
-import { giftDigest, giftMessage } from '../src/domain/signedGift.ts';
-import { loadIssuer } from './gift-key.mjs';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 
-const digest = async value => createHash('sha256').update(value, 'utf8').digest('hex');
-const project = realpathSync(resolve(import.meta.dirname, '..'));
+const channels = new Map([
+  ['', 'XHS'],
+  ['1', 'XHS'],
+  ['XHS', 'XHS'],
+  ['2', 'KOL'],
+  ['KOL', 'KOL'],
+  ['3', 'GIFT'],
+  ['GIFT', 'GIFT'],
+]);
+const campaignPattern = /^[\p{L}\p{N}._-]{1,64}$/u;
 
-export async function generateBatch(channel, campaign, count, privateKey) {
-  if (!isChannel(channel)) throw new Error('渠道仅支持 XHS、KOL 或 TEST。');
-  if (typeof campaign !== 'string' || !/^[\p{L}\p{N}_.-]{1,64}$/u.test(campaign)) {
-    throw new Error('批次名限 1 至 64 个汉字、字母、数字、点、横杠或下划线。');
+function parseMode(argv) {
+  if (argv[0] !== '--interactive') return null;
+  const flag = argv[1];
+  if (flag === '--cf' || flag === '--cf-local') {
+    if (argv.length > 3) return null;
+    return {
+      mode: flag === '--cf' ? 'cf-remote' : 'cf-local',
+      customOut: argv[2],
+    };
   }
-  if (!Number.isInteger(count) || count < 1 || count > 10000) throw new Error('每批可发 1 至 10000 份。');
-  if (channel !== 'TEST' && privateKey?.asymmetricKeyType !== 'ed25519') throw new Error('正式赠码需要赠码签发私钥。');
-  const batchId = randomBytes(9).toString('base64url');
-  const codes = [];
-  const manifest = [];
-  for (let i = 0; i < count; i++) {
-    if (channel !== 'TEST') {
-      const token = batchId + randomBytes(15).toString('base64url');
-      const hash = await giftDigest(token, digest);
-      const message = giftMessage({ channel, campaign: batchId, digest: hash });
-      const signature = sign(null, message, privateKey).toString('base64url');
-      codes.push(channel + '-2-' + token + signature);
-      manifest.push({ channel, campaign, batchId, digest: hash });
-      continue;
+  if (argv.length > 2) return null;
+  return { mode: 'sqlite', customOut: flag };
+}
+
+async function promptLoop(nextLine, prompt, parse, retryMessage) {
+  process.stdout.write(prompt);
+  for (;;) {
+    const step = await nextLine();
+    if (step.done) return undefined;
+    const parsed = parse(step.value.trim());
+    if (parsed !== null) return parsed;
+    process.stdout.write(retryMessage);
+  }
+}
+
+async function runCloudflare(mode, customOut) {
+  const remote = mode === 'cf-remote';
+  const out = customOut || join(homedir(), remote ? '剁手审批局-正式赠码' : '剁手审批局-联调赠码');
+  const today = new Date().toISOString().slice(0, 10);
+  process.stdout.write(
+    (remote
+      ? '目标数据库：Cloudflare 线上正式库（veto-bureau-db）'
+      : '目标数据库：Cloudflare 本地测试库（veto-bureau-db --local）')
+    + '\n明码保存目录（不显示在终端）：' + out + '\n\n',
+  );
+
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  const iterator = input[Symbol.asyncIterator]();
+  const nextLine = () => iterator.next();
+  let channel;
+  let campaign;
+  let count;
+  try {
+    channel = await promptLoop(
+      nextLine,
+      '请选择渠道 [1=小红书 XHS / 2=达人 KOL / 3=赠送 GIFT]，回车默认 XHS：\n',
+      value => channels.get(value.toUpperCase()) ?? null,
+      '请输入 1、2、3 或 XHS、KOL、GIFT（回车默认 XHS）。\n',
+    );
+    if (channel === undefined) {
+      process.stdout.write('已取消发码。\n');
+      return;
     }
-    const code = issueCode(channel, randomBytes(15));
-    const entry = await digestCode(code, digest);
-    if (!entry) throw new Error('生成的赠码未能通过校验。');
-    codes.push(code);
-    manifest.push({ ...entry, campaign });
+
+    campaign = await promptLoop(
+      nextLine,
+      `请输入活动名（1-64位字母/数字/汉字/._-，回车默认 ${today}）：\n`,
+      value => {
+        if (!value) return today;
+        return campaignPattern.test(value) ? value : null;
+      },
+      '活动名仅支持 1-64 位字母、数字、汉字、点号、下划线或短横线，请重新输入。\n',
+    );
+    if (campaign === undefined) {
+      process.stdout.write('已取消发码。\n');
+      return;
+    }
+
+    count = await promptLoop(
+      nextLine,
+      '请输入签发数量（1 至 10000，回车取消）：\n',
+      value => {
+        if (!value) return '';
+        return /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 10000 ? value : null;
+      },
+      '请重新输入 1 至 10000 之间的整数，或直接回车取消。\n',
+    );
+    if (!count) {
+      process.stdout.write('已取消发码。\n');
+      return;
+    }
+  } finally {
+    input.close();
   }
-  return { codes, manifest };
-}
 
-function registerTest(manifest) {
-  const path = join(project, 'src', 'billing', 'testing.json');
-  const existing = JSON.parse(readFileSync(path, 'utf8'));
-  const all = existing.concat(manifest);
-  const digests = new Set(all.map(item => item.digest));
-  if (digests.size !== all.length) throw new Error('名单里有重复摘要，本次未更新。');
-  // Publish a full file in one rename, never a partial JSON document.
-  const temp = path + '.new';
-  writeFileSync(temp, JSON.stringify(all, null, 2) + '\n', { flag: 'wx' });
-  renameSync(temp, path);
-}
-
-function privateFolder(out) {
-  const path = resolve(out);
-  const parent = realpathSync(dirname(path));
-  const dir = join(parent, basename(path));
-  const rel = relative(project, dir);
-  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) {
-    throw new Error('明码必须保存在项目之外。');
-  }
-  mkdirSync(dir, { mode: 0o700 });
-  return dir;
-}
-
-async function main() {
-  const { values } = parseArgs({
-    options: {
-      channel: { type: 'string' }, campaign: { type: 'string' },
-      count: { type: 'string' }, out: { type: 'string' },
-      register: { type: 'boolean' }, help: { type: 'boolean' },
+  if (!customOut) mkdirSync(out, { recursive: true, mode: 0o700 });
+  process.stdout.write(
+    remote ? '正在写入 Cloudflare 线上正式库，请稍候…\n' : '正在写入 Cloudflare 本地测试库，请稍候…\n',
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(import.meta.dirname, '../server-cf/scripts/issue-codes-d1.mjs'),
+      '--channel', channel,
+      '--campaign', campaign,
+      '--count', count,
+      '--out', out,
+      remote ? '--remote' : '--local',
+    ],
+    {
+      stdio: 'inherit',
+      env: { ...process.env, WRANGLER_HIDE_BANNER: 'true' },
     },
-  });
-  if (values.help) {
-    console.log('npm run gift -- --count 10 [--channel XHS|KOL] [--campaign 首批] [--out <项目外新目录>]');
-    console.log('默认生成 1 枚小红书赠码，保存至用户目录下的新文件夹。正式赠码直接签发，无需登记或重新打包。');
-    console.log('开发调试可用 --channel TEST --register 登记测试摘要，仅在开发构建生效。');
-    return;
+  );
+  process.exitCode = result.status ?? 1;
+  if (result.status === 0) {
+    console.log('签发完成，请妥善保管赠码文件（切勿上传仓库或截图外泄）。目录为 ' + out);
   }
-  const stamp = new Date().toISOString().replace(/[^0-9]/g, '');
-  const { channel = 'XHS', campaign = stamp, count = '1', out } = values;
-  if (!isChannel(channel)) throw new Error('渠道仅支持 XHS、KOL 或 TEST。');
-  const testing = channel === 'TEST';
-  const { codes, manifest } = await generateBatch(channel, campaign, Number(count), testing ? undefined : loadIssuer());
-  const dir = privateFolder(out ?? join(homedir(), '剁手审批局赠码-' + channel + '-' + stamp));
-  const mode = { flag: 'wx', mode: 0o600 };
-  writeFileSync(join(dir, 'codes.txt'), codes.join('\n') + '\n', mode);
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', mode);
-  if (testing && values.register) registerTest(manifest);
-  console.log('已生成 ' + codes.length + ' 份赠码。请离线保管，勿公开上传。');
-  console.log(join(dir, 'codes.txt'));
-  if (!testing) console.log('已签发，可在使用本公钥的新版中离线兑换，无需重新打包。');
-  else console.log(values.register ? '已登记，仅开发构建可用。' : '未登记测试摘要，暂不可用。');
 }
 
-if (import.meta.main) {
-  main().catch(error => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
+async function runLegacySqlite(customOut) {
+  const out = customOut || join(homedir(), '剁手审批局-赠码');
+  if (!process.env.DB_PATH) console.log('当前使用本机开发数据库，生成的码仅适用于本机服务。');
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  const iterator = input[Symbol.asyncIterator]();
+  let count;
+  try {
+    count = await promptLoop(
+      () => iterator.next(),
+      '将在当前服务数据库登记赠码。请输入数量（1 至 10000），回车取消。\n',
+      value => {
+        if (!value) return '';
+        return /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 10000 ? value : null;
+      },
+      '请重新输入 1 至 10000 之间的整数。\n',
+    );
+  } finally {
+    input.close();
+  }
+  if (!count) return;
+  if (!customOut) mkdirSync(out, { recursive: true, mode: 0o700 });
+  const result = spawnSync(process.execPath, [
+    join(import.meta.dirname, '../server/scripts/issue-codes.mjs'), '--out', out,
+    '--channel', 'GIFT', '--campaign', new Date().toISOString().slice(0, 10), '--count', count,
+  ], { stdio: 'inherit' });
+  process.exitCode = result.status ?? 1;
+  if (result.status === 0) console.log('请妥善保管赠码文件。目录为 ' + out);
+}
+
+const parsed = parseMode(process.argv.slice(2));
+if (!parsed) {
+  console.error('用法：node scripts/gen-codes.mjs --interactive [--cf|--cf-local] [仓库外目录]');
+  console.error('详见 server-cf/DEPLOY_CLOUDFLARE.md 或 SERVER_DEPLOY.md。');
+  process.exitCode = 1;
+} else if (parsed.mode === 'sqlite') {
+  await runLegacySqlite(parsed.customOut);
+} else {
+  await runCloudflare(parsed.mode, parsed.customOut);
 }

@@ -3,7 +3,9 @@ import { beijingYear, hourlyFen, MAX_FEN } from '../domain/conversion.ts';
 import {
   cleanText, encodeMessage, isCategory, requestIdFromBytes, type ReplyData, type RequestData,
 } from '../domain/protocol.ts';
-import { isSeal, type Officer, type ReviewMethod, type Settings, type Slip, type Vault } from './types.ts';
+import {
+  canUseSeal, defaultSeal, isSeal, type Officer, type ReviewMethod, type Settings, type Slip, type Vault,
+} from './types.ts';
 import { writeTransaction } from './transaction.ts';
 export { seals } from './types.ts';
 
@@ -16,7 +18,7 @@ function requirePro(pro: boolean) {
 
 function checkSeal(value: unknown, pro: boolean) {
   if (!isSeal(value)) throw new Error('请选择有效印章');
-  if (value !== 'standard') requirePro(pro);
+  if (!canUseSeal(value, pro)) throw new Error('这枚印章需要终身正式编制');
   return value;
 }
 
@@ -88,6 +90,33 @@ export function createVault(db: SQLiteDatabase, name: string, targetFen: number,
   return writeTransaction(db, async tx => {
     if (await tx.getFirstAsync('SELECT 1 FROM vaults WHERE archived_ms IS NULL LIMIT 1')) requirePro(pro);
     return insertVault(tx, name, targetFen, now);
+  });
+}
+
+export function updateVault(db: SQLiteDatabase, id: string, name: string, targetFen: number) {
+  return writeTransaction(db, async tx => {
+    checkText(name, 40, '心愿');
+    checkMoney(targetFen);
+    const vault = await tx.getFirstAsync<Vault>(
+      'UPDATE vaults SET name=?, target_fen=? WHERE id=? AND archived_ms IS NULL RETURNING *',
+      name.trim(), targetFen, id,
+    );
+    if (!vault) throw new Error('心愿已归档或不存在');
+    return vault;
+  });
+}
+
+export function reassignSlipVault(db: SQLiteDatabase, slipId: string, targetVaultId: string) {
+  return writeTransaction(db, async tx => {
+    const target = await tx.getFirstAsync('SELECT 1 FROM vaults WHERE id=? AND archived_ms IS NULL', targetVaultId);
+    if (!target) throw new Error('心愿罐已归档或不存在');
+    const moved = await tx.getFirstAsync<Slip>(
+      `UPDATE slips SET vault_id=? WHERE id=? AND origin='own' AND status='vetoed'
+       AND vault_id<>? RETURNING *`,
+      targetVaultId, slipId, targetVaultId,
+    );
+    if (!moved) throw new Error('该笔入账无法改记');
+    return moved;
   });
 }
 
@@ -163,15 +192,24 @@ export interface Draft {
   officer?: Officer;
 }
 
-async function insertSlip(tx: SQLiteDatabase, draft: Draft, now: number, origin: Slip['origin'],
-  request?: { requestId: string; crc: string }) {
+type SlipFields = Pick<Draft, 'title' | 'price_fen' | 'category' | 'reason' | 'image_path'>;
+
+function checkSlipFields(draft: SlipFields) {
   checkText(draft.title, 60, '商品名');
   checkText(draft.reason ?? '', 120, '理由', true);
   checkMoney(draft.price_fen);
   if (!isCategory(draft.category)) throw new Error('请选择商品分类');
-  if (draft.image_path != null && !/^[\w-]{1,128}\.(jpe?g|webp|png|heic|heif|avif|gif)$/i.test(draft.image_path)) {
+  if (draft.image_path != null && (typeof draft.image_path !== 'string' ||
+      !/^[\w-]{1,128}\.(jpe?g|webp|png|heic|heif|avif|gif)$/i.test(draft.image_path))) {
     throw new Error('图片路径无效，请重新选择');
   }
+  return [draft.title.trim(), draft.price_fen, draft.category, draft.reason?.trim() ?? '', draft.image_path ?? null] as const;
+}
+
+// Call inside a write transaction so the vault and settings snapshots are consistent.
+export async function insertSlip(tx: SQLiteDatabase, draft: Draft, now: number, origin: Slip['origin'],
+  request?: { requestId: string; crc: string }) {
+  const fields = checkSlipFields(draft);
   const vault = origin === 'own' ? await currentVault(tx, now) : null;
   const s = await readSettings(tx);
   const method = draft.method ?? 'local';
@@ -179,8 +217,7 @@ async function insertSlip(tx: SQLiteDatabase, draft: Draft, now: number, origin:
     `INSERT INTO slips(id,origin,title,price_fen,category,reason,image_path,created_ms,
        vault_id,hourly_fen,tea_fen,target_fen,method,officer,request_id,request_crc)
      VALUES(lower(hex(randomblob(16))),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *`,
-    origin, draft.title.trim(), draft.price_fen, draft.category, draft.reason?.trim() ?? '',
-    draft.image_path ?? null, now, vault?.id ?? null, s.hourly_fen, s.tea_fen,
+    origin, ...fields, now, vault?.id ?? null, s.hourly_fen, s.tea_fen,
     vault?.target_fen ?? null, method, method === 'local' ? draft.officer ?? s.officer : null,
     request?.requestId ?? null, request?.crc ?? null,
   );
@@ -192,14 +229,53 @@ export function createSlip(db: SQLiteDatabase, draft: Draft, now = Date.now()) {
   return writeTransaction(db, tx => insertSlip(tx, draft, now, 'own'));
 }
 
+export async function updateSlip(db: SQLiteDatabase, id: string, patch: Partial<SlipFields>,
+  onOrphan?: (oldFileName: string) => void) {
+  const { slip, orphan } = await writeTransaction(db, async tx => {
+    const previous = await tx.getFirstAsync<Slip>(
+      `SELECT * FROM slips WHERE id=? AND origin='own' AND status IN ('pending','cooling') AND sync_state IS NULL`, id,
+    );
+    if (!previous) throw new Error('该折子无法编辑');
+    // Omitted fields keep their values. Only an explicit null removes a picture.
+    const { title = previous.title, price_fen = previous.price_fen, category = previous.category,
+      reason = previous.reason, image_path = previous.image_path } = patch;
+    const fields = checkSlipFields({ title, price_fen, category, reason, image_path });
+    // A reply to the original request must not authorize a different product or price.
+    const slip = await tx.getFirstAsync<Slip>(
+      `UPDATE slips SET title=?, price_fen=?, category=?, reason=?, image_path=?, request_id=NULL, request_crc=NULL
+       WHERE id=? AND origin='own' AND status IN ('pending','cooling') AND sync_state IS NULL RETURNING *`,
+      ...fields, id,
+    );
+    if (!slip) throw new Error('折子状态已变');
+    const old = previous.image_path;
+    const orphan = old && old !== slip.image_path &&
+      !await tx.getFirstAsync('SELECT 1 FROM slips WHERE image_path=? LIMIT 1', old) ? old : null;
+    return { slip, orphan };
+  });
+  // Files are outside SQLite. Leave the original intact if the write or COMMIT failed.
+  if (orphan) onOrphan?.(orphan);
+  return slip;
+}
+
 export function coolSlip(db: SQLiteDatabase, id: string, now = Date.now()) {
   return writeTransaction(db, async tx => {
     const result = await tx.runAsync(
       `UPDATE slips SET status='cooling', cooled_ms=?
-         WHERE id=? AND origin='own' AND status='pending'`,
+         WHERE id=? AND origin='own' AND status='pending' AND sync_state IS NULL`,
       now, id,
     );
     if (!result.changes) throw new Error('只能将自己待批的折子放进冷静柜');
+  });
+}
+
+export function reissueSlip(db: SQLiteDatabase, id: string) {
+  return writeTransaction(db, async tx => {
+    const slip = await tx.getFirstAsync<Slip>(
+      `UPDATE slips SET status='pending', cooled_ms=NULL
+       WHERE id=? AND origin='own' AND status='cooling' AND sync_state IS NULL RETURNING *`, id,
+    );
+    if (!slip) throw new Error('折子不在冷静柜');
+    return slip;
   });
 }
 
@@ -231,12 +307,13 @@ function assertPending(slip: Slip | null): asserts slip is Slip {
   if (!slip) throw new Error('没有匹配的折子');
   if (slip.status === 'cooling') throw new Error('这张折子仍在冷静柜中');
   if (slip.status !== 'pending') throw new Error('折子已经结案，不能重复盖章');
+  if (slip.sync_state) throw new Error('好友审批中的折子请通过联网审批处理');
 }
 
 function assertReceipt(slip: Slip, requestId?: string, requestCrc?: string) {
   if (slip.origin !== 'own' || slip.method !== 'remote' || !requestId || !requestCrc ||
       slip.request_id !== requestId || slip.request_crc !== requestCrc) {
-    throw new Error('批复与本机请示不匹配，请核对原口令');
+    throw new Error('批复与本机请示不匹配');
   }
 }
 
@@ -255,11 +332,12 @@ export async function stampSlip(db: SQLiteDatabase, id: string, stamp: Stamp, no
     const receipt = slip.origin === 'own' && method === 'remote';
     if (receipt || stamp.request_id != null || stamp.request_crc != null) {
       assertReceipt(slip, stamp.request_id, stamp.request_crc);
-      if (!receipt) throw new Error('请按异地口令方式确认这张批复');
+      if (!receipt) throw new Error('请按原批复确认');
     }
     const officer = method === 'local' ? stamp.officer ?? slip.officer : null;
-    const seal = chosen ?? (pro ? (await readSettings(tx)).seal : 'standard');
-    const fields = [stamp.decision, stamp.comment.trim(), now, stamp.angle, seal, method, officer] as const;
+    const seal = chosen ?? defaultSeal((await readSettings(tx)).seal, pro);
+    const comment = stamp.comment.trim() || (method === 'proxy' ? '微信好友批复' : '');
+    const fields = [stamp.decision, comment, now, stamp.angle, seal, method, officer] as const;
     let result: Slip | null;
     if (slip.origin === 'own') {
       const year = beijingYear(now);
@@ -283,16 +361,16 @@ export async function stampSlip(db: SQLiteDatabase, id: string, stamp: Stamp, no
   });
 }
 
-const demos: Draft[] = [
-  { title: '桌面迷你华夫饼机', category: 'home', price_fen: 29900,
-    reason: '凌晨一点刷到了开箱，突然想每天做早饭。' },
-  { title: '静音机械键盘', category: 'tech', price_fen: 59900,
-    reason: '不换这把奶油轴，明天那份周报真敲不动。' },
-  { title: '周末陶艺体验课', category: 'hobby', price_fen: 16800,
-    reason: '想亲手捏个杯子，拯救一下天天加班的自己。' },
-];
-
-export function loadDemos(db: SQLiteDatabase, now = Date.now()) {
+export async function loadDemos(db: SQLiteDatabase, now = Date.now()) {
+  if (typeof __DEV__ === 'undefined' || __DEV__ !== true) throw new Error('仅开发版可载入样品');
+  const demos: Draft[] = [
+    { title: '桌面迷你华夫饼机', category: 'home', price_fen: 29900,
+      reason: '凌晨一点刷到了开箱，突然想每天做早饭。' },
+    { title: '静音机械键盘', category: 'tech', price_fen: 59900,
+      reason: '不换这把奶油轴，明天那份周报真敲不动。' },
+    { title: '周末陶艺体验课', category: 'hobby', price_fen: 16800,
+      reason: '想亲手捏个杯子，拯救一下天天加班的自己。' },
+  ];
   return writeTransaction(db, async tx => {
     await tx.runAsync("DELETE FROM slips WHERE origin='demo'");
     const samples: Slip[] = [];
@@ -309,25 +387,31 @@ export function clearDemos(db: SQLiteDatabase) {
   });
 }
 
+export function requestText(slip: Slip) {
+  assertPending(slip);
+  if (slip.origin !== 'own' || !slip.request_id) throw new Error('请先准备请示图');
+  if (!isCategory(slip.category)) throw new Error('请选择商品分类');
+  const text = encodeMessage({
+    kind: 'request', requestId: slip.request_id, createdMs: slip.created_ms, title: slip.title,
+    priceFen: slip.price_fen, category: slip.category, reason: slip.reason,
+  });
+  if (slip.request_crc && slip.request_crc !== text.slice(-8)) throw new Error('原请示内容已变，请重新递交');
+  return text;
+}
+
 export function prepareRequest(db: SQLiteDatabase, id: string, bytes: Uint8Array) {
   return writeTransaction(db, async tx => {
     const slip = await tx.getFirstAsync<Slip>(
       "SELECT * FROM slips WHERE id=? AND origin='own'", id,
     );
     assertPending(slip);
-    if (!isCategory(slip.category)) throw new Error('请选择商品分类');
     const requestId = slip.request_id ?? requestIdFromBytes(bytes);
-    const text = encodeMessage({
-      kind: 'request', requestId, createdMs: slip.created_ms, title: slip.title,
-      priceFen: slip.price_fen, category: slip.category, reason: slip.reason,
-    });
-    const crc = text.slice(-8);
-    if (slip.request_crc && slip.request_crc !== crc) throw new Error('原请示内容已变，请重新递交');
+    const text = requestText({ ...slip, request_id: requestId });
     if (slip.request_id === null) {
       await tx.runAsync(
         `UPDATE slips SET method='remote', officer=NULL, request_id=?, request_crc=?
          WHERE id=? AND origin='own' AND status='pending'`,
-        requestId, crc, id,
+        requestId, text.slice(-8), id,
       );
     }
     return text;
@@ -342,7 +426,7 @@ export function receiveRequest(db: SQLiteDatabase, message: RequestData & { crc:
       if (found.request_crc !== message.crc || found.title !== message.title.trim() ||
           found.price_fen !== message.priceFen || found.category !== message.category ||
           found.reason !== message.reason.trim() || found.created_ms !== message.createdMs) {
-        throw new Error('请示编号冲突，请对方核对原口令');
+        throw new Error('请示编号冲突，请核对原折');
       }
       return found;
     }
@@ -354,7 +438,7 @@ export function receiveRequest(db: SQLiteDatabase, message: RequestData & { crc:
 }
 
 export function replyText(slip: Slip) {
-  if (slip.origin !== 'guest' || !slip.request_id || !slip.request_crc || slip.comment === null ||
+  if (slip.origin !== 'guest' || slip.cloud_id || !slip.request_id || !slip.request_crc || slip.comment === null ||
       (slip.status !== 'approved' && slip.status !== 'vetoed')) {
     throw new Error('请先给对方的请示盖章');
   }

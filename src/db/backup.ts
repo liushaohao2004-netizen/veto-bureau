@@ -2,14 +2,16 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { beijingYear, hourlyFen, MAX_FEN } from '../domain/conversion.ts';
 import { cleanText, isCategory } from '../domain/protocol.ts';
 import { writeTransaction } from './transaction.ts';
-import { isSeal, type CustomComment, type Settings, type Slip, type Vault } from './types.ts';
+import { defaultSeal, isSeal, type CustomComment, type Settings, type Slip, type Vault } from './types.ts';
 
 export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 
 type Rows = {
   settings: Settings;
   vaults: Vault;
-  slips: Omit<Slip, 'due_ms' | 'request_id' | 'request_crc' | 'image_path'>;
+  slips: Omit<Slip,
+    'due_ms' | 'request_id' | 'request_crc' | 'image_path' | 'cloud_user_id' | 'cloud_id' |
+    'guest_client_id' | 'friend_id' | 'friend_name' | 'photo_data_url' | 'read_ms' | 'sync_state'>;
   custom_comments: CustomComment;
 };
 
@@ -142,15 +144,16 @@ async function insert<K extends keyof Rows>(tx: SQLiteDatabase, table: K, rows: 
 }
 
 async function clearLedger(tx: SQLiteDatabase) {
-  await tx.execAsync('DELETE FROM slips; DELETE FROM custom_comments; DELETE FROM settings; DELETE FROM vaults;');
+  await tx.execAsync(`
+    DELETE FROM slips; DELETE FROM custom_comments; DELETE FROM settings; DELETE FROM vaults;
+    UPDATE account SET inbox_cursor=0;
+  `);
 }
 
 export async function importBackup(db: SQLiteDatabase, text: string, pro = false) {
   const data = parseBackup(text);
-  if (!pro) {
-    data.settings.theme = 'light';
-    data.settings.seal = 'standard';
-  }
+  if (!pro) data.settings.theme = 'light';
+  data.settings.seal = defaultSeal(data.settings.seal, pro);
   try {
     await writeTransaction(db, async tx => {
       await clearLedger(tx);

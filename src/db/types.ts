@@ -4,8 +4,22 @@ export type SlipStatus = 'pending' | 'cooling' | 'vetoed' | 'approved';
 export type ReviewMethod = 'local' | 'face' | 'remote' | 'proxy';
 export type Channel = 'XHS' | 'KOL' | 'TEST';
 
-export const seals = ['standard', 'jade', 'steel', 'cat', 'void', 'post', 'plum'] as const;
-export type SealKey = typeof seals[number];
+export const sealSeries = [
+  { name: '公文典藏', keys: ['standard', 'round', 'steel', 'post'] },
+  { name: '传统雅印', keys: ['jade', 'plum', 'gourd', 'fan', 'cloud'] },
+  { name: '职场财务', keys: ['void', 'audit', 'receipt', 'clock', 'vault'] },
+  { name: '萌趣整活', keys: ['cat', 'dog', 'ticket', 'lantern', 'coffee', 'ribbon'] },
+] as const;
+export type SealKey = typeof sealSeries[number]['keys'][number];
+export const seals: readonly SealKey[] = sealSeries.flatMap<SealKey>(series => series.keys);
+
+export function canUseSeal(key: SealKey, lifetime: boolean): boolean {
+  return lifetime || key === 'standard' || key === 'round';
+}
+
+export function defaultSeal(key: SealKey, lifetime: boolean): SealKey {
+  return canUseSeal(key, lifetime) ? key : 'standard';
+}
 
 export function isSeal(value: unknown): value is SealKey {
   return seals.some(key => key === value);
@@ -60,6 +74,14 @@ export interface Slip {
   comment: string | null;
   angle_deg: number | null;
   seal: string | null;
+  cloud_user_id: string | null;
+  cloud_id: string | null;
+  guest_client_id: string | null;
+  friend_id: string | null;
+  friend_name: string | null;
+  photo_data_url: string | null;
+  read_ms: number | null;
+  sync_state: 'queued' | 'waiting' | 'synced' | null;
 }
 
 export interface Redemption {

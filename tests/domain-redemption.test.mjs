@@ -2,9 +2,9 @@ import { strict as assert } from 'node:assert';
 import { createHash, generateKeyPairSync, randomBytes, verify } from 'node:crypto';
 import test from 'node:test';
 import { crc32 } from 'node:zlib';
-import { createBillingProvider } from '../src/billing/BillingProvider.ts';
+import { createBillingProvider } from './legacy-billing.ts';
 import { issueCode, digestCode } from '../src/domain/redemption.ts';
-import { generateBatch } from '../scripts/gen-codes.mjs';
+import { generateBatch } from './legacy-batch.mjs';
 import { connect } from './connect.mjs';
 
 const digest = async s => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -16,7 +16,7 @@ async function oldBatch(channel, count) {
   return { codes, manifest };
 }
 
-test('同一发行包先装后发，空名单可离线兑换后续两批，并在重启后核验', async t => {
+test('V1 历史格式 · 同一发行包先装后发，空名单可离线兑换后续两批，并在重启后核验', async t => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const catalog = Object.freeze({ issued: Object.freeze([]), publicKey: publicKey.export({ format: 'jwk' }).x });
   const db = await connect(t);
@@ -42,7 +42,7 @@ test('同一发行包先装后发，空名单可离线兑换后续两批，并�
   }
 });
 
-test('拒绝外部签发、改渠道、改批次、改随机体、改签名、非规范编码及测试签名码', async t => {
+test('V1 历史格式 · 拒绝外部签发、改渠道、改批次、改随机体、改签名、非规范编码及测试签名码', async t => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const db = await connect(t);
   const catalog = { issued: [], publicKey: publicKey.export({ format: 'jwk' }).x };
@@ -58,7 +58,7 @@ test('拒绝外部签发、改渠道、改批次、改随机体、改签名、�
   assert.equal(await db.getFirstAsync('SELECT * FROM redemptions'), null);
 });
 
-test('重启及刷新时不信任损坏的本机凭据，重新输入原赠码可修复，清空后权益消失', async t => {
+test('V1 历史格式 · 重启及刷新时不信任损坏的本机凭据，重新输入原赠码可修复，清空后权益消失', async t => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const db = await connect(t);
   const catalog = { issued: [], publicKey: publicKey.export({ format: 'jwk' }).x };
@@ -78,7 +78,7 @@ test('重启及刷新时不信任损坏的本机凭据，重新输入原赠码�
 });
 
 // Compute the expected bit stream independently of the app and the generator.
-test('赠码按高位优先切成 24 个 Crockford 字符，校验低 20 位，固定域分隔后摘要', async () => {
+test('V1 历史格式 · 赠码按高位优先切成 24 个 Crockford 字符，校验低 20 位，固定域分隔后摘要', async () => {
   const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   const bytes = Uint8Array.from({ length: 15 }, (_, i) => i * 17);
   const groups = [...bytes].map(n => n.toString(2).padStart(8,'0')).join('').match(/.{5}/g);
@@ -96,7 +96,7 @@ test('赠码按高位优先切成 24 个 Crockford 字符，校验低 20 位，�
   assert.throws(() => issueCode('TEST', new Uint8Array(16)));
 });
 
-test('未知渠道、错校验、易混淆字符及非 ASCII 都在摘要前截断', async () => {
+test('V1 历史格式 · 未知渠道、错校验、易混淆字符及非 ASCII 都在摘要前截断', async () => {
   const code = issueCode('XHS', new Uint8Array(15));
   const checksumError = code.slice(0,-1) + (code.endsWith('0') ? '1' : '0');
   for (const bad of [
@@ -107,7 +107,7 @@ test('未知渠道、错校验、易混淆字符及非 ASCII 都在摘要前截�
   }
 });
 
-test('批量发码只保留渠道和批次对应的摘要，不输出明码', async () => {
+test('V1 历史格式 · 批量发码只保留渠道和批次对应的摘要，不输出明码', async () => {
   for (const [channel, tag, count] of [
     ['TEST', campaign, 0], ['KOL', '', 1], ['KOL', '坏\n批次', 1], ['BAD', campaign, 1], ['XHS', campaign, 1.5],
   ]) await assert.rejects(generateBatch(channel, tag, count));
@@ -122,7 +122,7 @@ test('批量发码只保留渠道和批次对应的摘要，不输出明码', as
   }
 });
 
-test('未接收款时无报价，合法但未发行的码不解锁，事务核销并发仅一次，重启复核摘要、渠道与批次', async t => {
+test('V1 历史格式 · 未接收款时无报价，合法但未发行的码不解锁，事务核销并发仅一次，重启复核摘要、渠道与批次', async t => {
   const db = await connect(t);
   const { codes, manifest } = await oldBatch('XHS', 2);
   const records = { issued: [manifest[0]] };
@@ -148,7 +148,7 @@ test('未接收款时无报价，合法但未发行的码不解锁，事务核�
   assert.equal(await provider.hasLifetime(), false);
 });
 
-test('测试批次与正式名单隔离，发行版也不承认开发时留下的测试记录', async t => {
+test('V1 历史格式 · 测试批次与正式名单隔离，发行版也不承认开发时留下的测试记录', async t => {
   const db = await connect(t);
   const { codes, manifest } = await generateBatch('TEST', campaign, 1);
   const production = createBillingProvider(db, digest, { issued: manifest });
@@ -159,7 +159,7 @@ test('测试批次与正式名单隔离，发行版也不承认开发时留下�
   assert.equal(await development.hasLifetime(), true);
 });
 
-test('事务失败回滚，不发放权益，解除故障后可重试', async t => {
+test('V1 历史格式 · 事务失败回滚，不发放权益，解除故障后可重试', async t => {
   const db = await connect(t);
   const { codes, manifest } = await oldBatch('KOL', 1);
   const provider = createBillingProvider(db, digest, { issued: manifest });

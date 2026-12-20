@@ -25,7 +25,11 @@ import { Action } from '../paper/Controls';
 import { money } from '../paper/Journal';
 import { resistedDistance, springs, timings } from './physics';
 
-type Handler = (slip: Slip) => void;
+export type DeskSlip = Pick<Slip,
+  'id' | 'origin' | 'title' | 'price_fen' | 'hourly_fen' | 'reason' | 'image_path' | 'category' |
+  'created_ms' | 'sync_state' | 'friend_name'
+>;
+type Handler = (slip: DeskSlip) => void;
 const pageSize = 3;
 const step = size.row + space.inset;
 const full = 154;
@@ -37,7 +41,7 @@ function SlipCard({
   count,
   selected,
 }: {
-  slip: Slip;
+  slip: DeskSlip;
   onOpen: Handler;
   index: number;
   count: number;
@@ -53,7 +57,11 @@ function SlipCard({
   const drag = useSharedValue(0);
   const open = () => onOpen(slip);
   const value = slip.origin === 'guest' ? null : convert(slip.price_fen, slip.hourly_fen);
-  const source = slip.origin === 'demo' ? '体验折' : slip.origin === 'guest' ? '代批折' : '请示折';
+  const source = slip.sync_state === 'queued'
+    ? '待送达 · ' + slip.friend_name
+    : slip.sync_state === 'waiting'
+    ? '待批阅 · ' + slip.friend_name
+    : slip.origin === 'demo' ? '体验折' : slip.origin === 'guest' ? '代批折' : '请示折';
 
   useAnimatedReaction(
     () => selected.value,
@@ -145,7 +153,7 @@ function SlipCard({
               {slip.title}
             </Text>
             <Text numberOfLines={1} style={[type.label, { color: c.secondary }]}>
-              {source} · {dateLabel(slip.created_ms)}
+              {slip.sync_state ? source : source + ' · ' + dateLabel(slip.created_ms)}
             </Text>
           </View>
           <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.price, { color: c.ink }]}>
@@ -154,10 +162,10 @@ function SlipCard({
         </View>
         <Animated.View style={[styles.detail, { borderTopColor: c.hairline }, detail]}>
           <Text numberOfLines={1} style={[type.note, { color: c.ink }]}>
-            {slip.reason ? '「' + slip.reason + '」' : '这笔开销，值得吗？'}
+            {slip.reason ? '「' + slip.reason + '」' : '未填理由'}
           </Text>
           <Text numberOfLines={1} style={[type.aside, { color: c.secondary }]}>
-            {value ? '相当于加班 ' + value.hours + ' 小时' : '朋友的请示，不计入自己的账本'}
+            {value ? '工时 ' + value.hours + ' 小时' : '好友来折'}
           </Text>
         </Animated.View>
       </Animated.View>
@@ -165,7 +173,7 @@ function SlipCard({
   );
 }
 
-function Drawer({ slips, onOpen }: { slips: Slip[]; onOpen: Handler }) {
+function Drawer({ slips, onOpen }: { slips: DeskSlip[]; onOpen: Handler }) {
   const selected = useSharedValue(-1);
   return (
     <View style={{ height: full + step * (slips.length - 1) }}>
@@ -176,7 +184,7 @@ function Drawer({ slips, onOpen }: { slips: Slip[]; onOpen: Handler }) {
   );
 }
 
-export function SlipCardStack({ slips, onOpen }: { slips: readonly Slip[]; onOpen: Handler }) {
+export function SlipCardStack({ slips, onOpen }: { slips: readonly DeskSlip[]; onOpen: Handler }) {
   const [page, setPage] = useState(0);
   const c = usePaper();
   if (!slips.length) return null;
@@ -186,15 +194,13 @@ export function SlipCardStack({ slips, onOpen }: { slips: readonly Slip[]; onOpe
   return (
     <View style={styles.group}>
       <Drawer key={batch.map((entry) => entry.id).join(':')} slips={batch} onOpen={onOpen} />
-      <View style={styles.pager}>
-        {pages > 1 && <Action disabled={current === 0} label="上一叠" onPress={() => setPage(current - 1)} />}
-        <Text style={[type.caption, { color: c.secondary }]}>
-          {pages > 1 ? current + 1 + ' / ' + pages : batch.length > 1 ? '上拉展开，点按批阅' : '点按批阅'}
-        </Text>
-        {pages > 1 && (
+      {pages > 1 && (
+        <View style={styles.pager}>
+          <Action disabled={current === 0} label="上一叠" onPress={() => setPage(current - 1)} />
+          <Text style={[type.caption, { color: c.secondary }]}>{current + 1} / {pages}</Text>
           <Action disabled={current + 1 === pages} label="下一叠" onPress={() => setPage(current + 1)} />
-        )}
-      </View>
+        </View>
+      )}
     </View>
   );
 }

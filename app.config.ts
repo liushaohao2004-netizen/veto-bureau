@@ -11,7 +11,7 @@ export default {
   name: '剁手审批局',
   slug: 'veto-bureau',
   scheme: 'vetobureau',
-  version: '1.0.1',
+  version: '2.0.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   splash,
@@ -19,13 +19,14 @@ export default {
   ios: { config: { usesNonExemptEncryption: false } },
   android: {
     package: 'app.vetobureau.mobile',
-    versionCode: 2,
+    versionCode: 3,
     adaptiveIcon: {
       foregroundImage: './assets/images/android-icon-foreground.png',
       backgroundColor: light.paper,
     },
     softwareKeyboardLayoutMode: 'resize',
     allowBackup: false,
+    permissions: ['android.permission.INTERNET'],
     blockedPermissions: [
       'android.permission.SYSTEM_ALERT_WINDOW',
       'android.permission.CAMERA',
@@ -39,6 +40,7 @@ export default {
     ],
   },
   plugins: [
+    'expo-secure-store',
     ['expo-splash-screen', { ...splash, imageWidth: 240 }],
     ['expo-router', { sitemap: false }],
     ['expo-audio', { microphonePermission: false, recordAudioAndroid: false, enableBackgroundPlayback: false }],

@@ -1,8 +1,7 @@
-import * as Crypto from 'expo-crypto';
-import { createBillingProvider } from '@/billing/BillingProvider';
+import { CloudContext, CloudNotice, useCloudSession } from '@/cloud/context';
 import { monthBounds } from '@/domain/conversion';
 import type { ReplyData } from '@/domain/protocol';
-import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, type ErrorBoundaryProps } from 'expo-router';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
@@ -41,13 +40,8 @@ function BureauNavigation() {
   const [error, setError] = useState<Error>();
   const [lifetime, setLifetime] = useState(false);
   const [reply, setReply] = useState<ReplyData | null>(null);
-  const billing = useMemo(
-    () =>
-      createBillingProvider(db, (value) =>
-        Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, value),
-      ),
-    [db],
-  );
+  const { cloud, revision, notices } = useCloudSession(summary?.intro_step === 4);
+  const { billing } = cloud;
   const sequence = useRef(0);
   const refresh = useCallback(async () => {
     const id = ++sequence.current;
@@ -73,7 +67,7 @@ function BureauNavigation() {
       sequence.current++;
       subscription.remove();
     };
-  }, [refresh]);
+  }, [refresh, revision]);
 
   useEffect(() => {
     if (!summary) return;
@@ -91,33 +85,38 @@ function BureauNavigation() {
   const navigation = night ? DarkTheme : DefaultTheme;
   return (
     <LedgerContext.Provider value={{ summary, lifetime, billing, refresh, reply, setReply }}>
-      <PaperTheme.Provider value={c}>
-        <ThemeProvider
-          value={{
-            ...navigation,
-            colors: {
-              background: c.paper,
-              card: c.paper,
-              border: c.hairline,
-              text: c.ink,
-              primary: c.ink,
-              notification: c.warmInk,
-            },
-          }}
-        >
-          <StatusBar style={night ? 'light' : 'dark'} />
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.paper } }}>
-            <Stack.Protected guard={!ready}>
-              <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
-            </Stack.Protected>
-            <Stack.Protected guard={ready}>
-              <Stack.Screen name="(tabs)" />
-              <Stack.Screen name="new-slip" options={{ presentation: 'modal' }} />
-              <Stack.Screen name="chamber" options={{ presentation: 'modal' }} />
-            </Stack.Protected>
-          </Stack>
-        </ThemeProvider>
-      </PaperTheme.Provider>
+      <CloudContext.Provider value={cloud}>
+        <PaperTheme.Provider value={c}>
+          <ThemeProvider
+            value={{
+              ...navigation,
+              colors: {
+                background: c.paper,
+                card: c.paper,
+                border: c.hairline,
+                text: c.ink,
+                primary: c.ink,
+                notification: c.warmInk,
+              },
+            }}
+          >
+            <StatusBar style={night ? 'light' : 'dark'} />
+            <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.paper } }}>
+              <Stack.Protected guard={!ready}>
+                <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+              </Stack.Protected>
+              <Stack.Protected guard={ready}>
+                <Stack.Screen name="(tabs)" />
+                <Stack.Screen name="new-slip" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="chamber" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="friends" options={{ presentation: 'modal' }} />
+                <Stack.Screen name="guide" options={{ presentation: 'modal' }} />
+              </Stack.Protected>
+            </Stack>
+            {ready && <CloudNotice {...notices} />}
+          </ThemeProvider>
+        </PaperTheme.Provider>
+      </CloudContext.Provider>
     </LedgerContext.Provider>
   );
 }

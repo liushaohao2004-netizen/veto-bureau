@@ -1,1 +1,52 @@
-[]
+[
+  {
+    "channel": "XHS",
+    "digest": "cf6e43c6e2b64b63104637d8a1b3a772390bcba2e3f253c755b5035bef2c326a",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "5dd39a7c544ded03d7462df3a2910743765ab6b2b64c649f423c84cc882a7f64",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "247bddd229bf5ed054f8e32b53761cc503eab1c9d1dbbff3e2a7b5f4b8e9df13",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "c742cd63d25cfb56b77c086660554d058522757b59a7eed481cb74a6cec34596",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "85e0d7b6b21cfb069668c8cd300b38cee057e27c8f47e9940a794d767386eb1f",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "6eb8fdd658e7c4aca8c37780ceda6a313018e46fc46853c6837ae50679d5652e",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "a5ad18f49c006b0711a4f6cc6812405218b39f86c15c2217f36cdc7196674e35",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "2c8c2f8895106be231eddcde2fee55804669c52e7aa162f8fadec550b036d2be",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "1e11b22f148f715f7ea37bec434747b0b139be23de33667332506eb1e5fdf068",
+    "campaign": "XHS-20261220-005017"
+  },
+  {
+    "channel": "XHS",
+    "digest": "ac6d9ba49f96b1fda462686d2a3c5df7af3800854c894174cea12aaa91bcf49b",
+    "campaign": "XHS-20261220-005017"
+  }
+]

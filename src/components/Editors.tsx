@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { convert, hourlyFen, parseFen } from '@/domain/conversion';
 import { useSummary } from '@/db/context';
-import type { Settings } from '@/db/types';
+import type { Settings, Vault } from '@/db/types';
 import { space, type } from '@/theme/tokens';
 import { CapsuleButton, NumberText, Squiggle } from './paper';
 import { Action, Choices, Copy, Field, Notice, useJob } from './paper/Controls';
@@ -41,7 +41,7 @@ export function SalaryEditor({ save, intro }: { save: (values: Salary) => Promis
         <>
           <Field
             amount
-            label="每月到手（元）"
+            label="月薪（元）"
             placeholder="如 8700"
             value={month}
             onChangeText={setMonth}
@@ -49,27 +49,29 @@ export function SalaryEditor({ save, intro }: { save: (values: Salary) => Promis
           />
           <Field
             amount
-            label="每月工作（小时）"
+            label="月工时（小时）"
             value={duration}
             onChangeText={setDuration}
             selectTextOnFocus
           />
         </>
       ) : (
-        <Field amount label="每小时到手（元）" value={hour} onChangeText={setHour} selectTextOnFocus />
+        <Field amount label="时薪（元）" value={hour} onChangeText={setHour} selectTextOnFocus />
       )}
-      {!intro && <Field amount label="一杯奶茶（元）" value={tea} onChangeText={setTea} selectTextOnFocus />}
+      {!intro && <Field amount label="奶茶单价（元）" value={tea} onChangeText={setTea} selectTextOnFocus />}
       {rate && price ? (
         <View accessibilityLiveRegion="polite" style={{ gap: space.xs }}>
           <Copy role="aside" muted>
-            一杯 {money(price)} 的奶茶，要上
+            奶茶一杯 · {money(price)}
           </Copy>
-          <NumberText style={type.detail}>{convert(price, rate).minutes} 分钟班</NumberText>
+          <NumberText style={type.detail}>{convert(price, rate).minutes} 分钟工时</NumberText>
           <Squiggle width={104} />
           {monthly && <Copy role="caption">折合时薪 {money(rate)}</Copy>}
         </View>
       ) : (
-        <Copy muted>金额要大于零，最多两位小数，月工时不超过 744 小时。</Copy>
+        <Copy muted>
+          {monthly && minutes > 744 * 60 ? '月工时上限 744 小时' : monthly && !(minutes > 0) ? '工时有误' : '金额有误'}
+        </Copy>
       )}
       <Notice message={message} />
       <CapsuleButton
@@ -89,7 +91,7 @@ export function SalaryEditor({ save, intro }: { save: (values: Salary) => Promis
       />
       {intro && (
         <Action
-          label="跳过，先按时薪 50 元算"
+          label="跳过"
           onPress={() =>
             run(() =>
               save({
@@ -112,39 +114,42 @@ const ideas: Record<string, string> = { 去海边吹风: '1800', 第一台相机
 export function VaultEditor({
   save,
   intro,
+  initial,
+  submitLabel,
 }: {
   save: (name: string, fen: number) => Promise<void>;
   intro?: boolean;
+  initial?: Pick<Vault, 'name' | 'target_fen'>;
+  submitLabel?: string;
 }) {
-  const [name, setName] = useState('心愿小金库');
-  const [target, setTarget] = useState('3000');
+  const [name, setName] = useState(initial?.name ?? '心愿小金库');
+  const [target, setTarget] = useState(initial ? String(initial.target_fen / 100) : '3000');
   const { run, busy, message } = useJob();
   const goal = parseFen(target);
   return (
     <>
-      <Choices
-        value={name}
-        options={Object.fromEntries(Object.keys(ideas).map((key) => [key, key]))}
-        onChange={(key) => {
-          setName(key);
-          setTarget(ideas[key] ?? '');
-        }}
-        compact
-      />
+      {!initial && (
+        <Choices
+          value={name}
+          options={Object.fromEntries(Object.keys(ideas).map((key) => [key, key]))}
+          onChange={(key) => {
+            setName(key);
+            setTarget(ideas[key] ?? '');
+          }}
+          compact
+        />
+      )}
       <Field label="心愿名" value={name} maxLength={40} onChangeText={setName} selectTextOnFocus />
-      <Field label="想攒到（元）" amount value={target} onChangeText={setTarget} selectTextOnFocus />
-      <Copy role="aside" muted>
-        每次驳回，没花出去的钱都会记到递折子时选的罐里。这里只记账，不会转走你的钱。
-      </Copy>
+      <Field label="目标金额（元）" amount value={target} onChangeText={setTarget} selectTextOnFocus />
       <Notice message={message} />
       <CapsuleButton
-        label="存下这个心愿"
+        label={submitLabel ?? (initial ? '保存修改' : '保存心愿')}
         disabled={!name.trim() || !goal || busy}
         onPress={() => run(() => save(name, goal!))}
       />
       {intro && (
         <Action
-          label="跳过，用 3000 元的小金库"
+          label="跳过"
           disabled={busy}
           onPress={() => run(() => save('心愿小金库', 300000))}
         />

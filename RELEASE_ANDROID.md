@@ -1,25 +1,33 @@
-# Android 1.0.1 本地签发
+# Android 本地签发
 
-目标是 `app.vetobureau.mobile`，版本 `1.0.1`，`versionCode = 2`。在可信的 Windows 终端使用 PowerShell 7.4+、Node 24、Python 3、JDK 17，以及 Android SDK 命令行工具。下列命令在同一会话按顺序运行。首次准备依赖需要网络，本地签名无需上传密钥。
+包名为 `app.vetobureau.mobile`。V2 正式版为 `2.0.0`，`android.versionCode = 3`，沿用 V1 签名证书。后续发布同步更新 `package.json` 与 `app.config.ts` 中的版本号，并递增 `android.versionCode`。以下步骤在可信的 Windows 终端、同一 PowerShell 7.4+ 会话中完成，需要 Node 24、Python 3、JDK 17 和 Android SDK 命令行工具。首次准备依赖需要网络，本地签名无需上传密钥。
 
-## 离线赠码
+## 一次性赠码
 
-**从 1.0.0 升级一次即可。** 首个支持签名赠码的版本是 1.0.1。后续包保留 `src/billing/issuer.json` 中的同一把公钥，发行方即可随时签发新码。签名赠码只用于赠送，无法跨设备防转发或远程撤销。
+**正式版使用 Cloudflare D1**，请按 [正式发码步骤](server-cf/DEPLOY_CLOUDFLARE.md#6-正式发码) 从 `server-cf/` 显式指定 `--remote`。发码前选好一个已有且仅发行人可读的仓库外目录。
 
-用原签发电脑的 Windows 账户在项目根目录运行。第一行只检查密钥，第二行签发 10 枚小红书渠道赠码。单独运行 `npm run gift` 默认签发一枚。
+下例仅用于 [本地联调或自行部署的 Node 服务](SERVER_DEPLOY.md)，代码会写入该服务的 `DB_PATH`，与 D1 分开保存。
 
 ```powershell
-node scripts/gift-key.mjs check
-npm run gift -- --count 10 --channel XHS --campaign 首批
+$out = (Resolve-Path -LiteralPath (Read-Host '仓库外的赠码目录')).Path
+npm run gift -- --channel XHS --campaign spring --count 20 --out "$out"
 ```
 
-- 博主渠道用 `--channel KOL`。每批 1 至 10000 枚。批次名仅保留在发行方清单中，建议不含个人资料。默认在 Windows 用户目录中新建独立批次目录，控制台显示 `codes.txt` 路径。一行一枚，保留大小写与连接符，只私下发送对应的一行。请勿将整批明码或清单放入代码库。
-- 正式渠道无需 `--register`，即便沿用旧命令也不会改写 `issued.json`。开发调试才使用 `--channel TEST --register`，仅更新开发名单。
-- 公开源码中的 `issued.json` 和 `testing.json` 均为空数组。维护旧码的发行方须保管原 `issued.json` 并在本机打包前恢复它，清空会导致旧码和旧权益失效。签名码仅依赖公钥。正式包中旧码摘要及批次标识可被读取，禁止写入个人资料。
-- 赠码密钥独立于 Android 签名证书。私钥用 Windows 当前账户保护，保存在项目外，应用只用公钥。仅复制加密文件到另一台电脑不能保证可用。请在换机或重装系统前做好受保护的系统和账户备份，并演练恢复。私钥遗失后无法再为旧安装包签发新码，泄露后需更新应用才可更换信任的公钥。
-- 仅全新独立发行且尚无公钥时，运行一次 `node scripts/gift-key.mjs init`。已有公钥时命令会拒绝覆盖。正常更新、发码和下载源码运行应用均无需初始化。
+支持 XHS、KOL、GIFT，每次 1 至 10000 枚。数据库只写摘要和批次信息，明码只写到指定目录内的新文本文件。仅向对应收件人提供单枚码，保护好整个批次和数据库备份。开发环境生成的码只在对应开发数据库有效。
+
+V2 已下线静态离线码，旧版核销记录不会自动授予新账号权益。旧用户由发行方核验后补发一次性码。同一枚新码只能绑定一个工号。换机凭恢复码找回原工号后同步权益，私人账本另用 JSON 备份恢复。
 
 ## 1. 从项目根目录准备环境
+
+联网版打包前设置线上 HTTPS 服务地址。可将权益验签公钥固定到 `EXPO_PUBLIC_ENTITLEMENT_KEY`，格式见 [协同服务指南](SERVER_DEPLOY.md)。所有 `EXPO_PUBLIC_*` 都会随客户端分发，严禁填入签名私钥、Bearer 令牌、恢复码或兑换码。服务端私钥、数据库和赠码导出目录都留在应用构建副本外。
+
+```powershell
+$env:EXPO_PUBLIC_API_URL = (Read-Host '正式 HTTPS 服务地址').TrimEnd('/')
+if ($env:EXPO_PUBLIC_API_URL -notmatch '^https://[^/]+') { throw '请使用线上 HTTPS 服务地址' }
+$env:EXPO_PUBLIC_ENTITLEMENT_KEY = Read-Host '权益验签公钥，选填'
+```
+
+若明确只发布离线版，跳过上述赋值并确认环境与构建配置均未设置 `EXPO_PUBLIC_API_URL`。离线包不能注册、加好友、联网审批或核销新码。
 
 先配置 `JAVA_HOME`、`ANDROID_HOME`，让 `JAVA_HOME` 指向 JDK 17。React Native 的 Gradle 插件指定了 Java 17 工具链，仅安装较新的 Android Studio 运行时可能触发额外下载。SDK 58 的 Gradle Wrapper 随预构建生成。优先使用模板的 Build Tools 37.0.0，若本地只有 36.0.0，命令会选用 [AGP 9.2 支持的 36.0.0](https://developer.android.com/build/releases/agp-9-2-0-release-notes)，编译平台仍是 API 37。SDK 组件已装齐时可跳过 `sdkmanager` 那一行。
 
@@ -76,6 +84,8 @@ try {
     if (Test-Path -LiteralPath 'android') { throw '副本中已有原生目录，请人工确认' }
     npx expo prebuild --platform android --clean --no-install
     node scripts/configure-signing.mjs
+    # 在新副本中显式开启 v3，与已发布 V1 的 v2、v3 双签名保持一致。
+    Add-Content -LiteralPath 'android\app\build.gradle' -Value "`nandroid.signingConfigs.release.enableV3Signing = true"
     Set-Location -LiteralPath 'android'
     $env:VETO_STORE_FILE = $store
     $env:VETO_KEY_ALIAS = $aliasName
@@ -109,8 +119,9 @@ Get-FileHash -LiteralPath $apk -Algorithm SHA256
 ```
 
 - 逐字核对签名证书 SHA-256 与 `keytool` 输出和既有签发记录，忽略冒号与大小写。文件 SHA-256 另存作分发校验。核对包名、版本和无 `application-debuggable`。参见 [Android 验签](https://developer.android.com/tools/apksigner) 和 [16 KiB 对齐检查](https://developer.android.com/tools/zipalign)。
-- 核对最终合并权限。若出现录音、相机、悬浮窗或整库媒体读取，暂停发布。检查旧系统存储写权限的适用范围，离线验证保存、分享、双人互批和旧库升级。
-- 检查脚本核对 Hermes 业务包、三段音效、赠码名单及敏感标记。独立验收 Expo 导出时可运行 `python scripts/check-release.py dist`。仅分发通过验签的 `$apk`，保留签发记录。
+- 核对最终合并权限。协同服务需要 `android.permission.INTERNET`。若出现录音、相机、悬浮窗或整库媒体读取，暂停发布。检查旧系统存储写权限的适用范围，离线验证保存、分享、面对面、识图与口令互批。旧库升级后确认 SQLite 版本升至 7，历史折子、印章和原心愿罐仍可读取。
+- 联网版在双机上验证互加、送达、审批、自动结案和原罐入账。使用专用测试账号核对同一码第二个工号不能兑换，再用恢复码换机，确认原账号权益可恢复。详情见 [双机联调](SERVER_DEPLOY.md)。
+- 检查脚本核对 Hermes 业务包、三段音效及敏感标记，发现演示折入口或样品时会阻止通过。独立验收 Expo 导出时可运行 `python scripts/check-release.py dist`。仅分发通过验签的 `$apk`，保留签发记录。
 
 ## 可选的 EAS 构建
 

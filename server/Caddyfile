@@ -1,0 +1,10 @@
+{
+	admin off
+	log default {
+		exclude http.log http.handlers
+	}
+}
+
+{$DOMAIN} {
+	reverse_proxy app:8787
+}

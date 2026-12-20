@@ -1,0 +1,23 @@
+{
+  "name": "veto-bureau-server-cf",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.4.0" },
+  "scripts": {
+    "dev": "wrangler dev --local --port 8788",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "keygen": "node scripts/gen-key.mjs",
+    "gift": "node scripts/issue-codes-d1.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.1",
+    "hono": "5.0.3"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "typescript": "~6.0.3",
+    "wrangler": "4.176.0"
+  }
+}

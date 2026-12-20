@@ -19,6 +19,10 @@ credentials.json
 keystore.properties
 signing.properties
 codes.txt
+/赠码-*.txt
+/赠码清单/
+**/赠码-*.txt
+**/赠码清单/
 *.ovpn
 google-services.json
 GoogleService-Info.plist
@@ -31,6 +35,10 @@ __pycache__/
 *.db
 *.db-*
 *.sqlite*
+/server/data/
+/server-cf/.wrangler/
+.wrangler/
+.dev.vars*
 # Local design prompts and machine-specific acceptance records
 ASTRA_PROMPTS.md
 V1验收.md
@@ -44,3 +52,4 @@ coverage/
 *.key
 expo-env.d.ts
 *.tsbuildinfo
+/promo/

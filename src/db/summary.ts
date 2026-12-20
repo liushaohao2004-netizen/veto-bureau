@@ -17,6 +17,9 @@ export interface Summary extends Settings {
 export async function readSummary(db: SQLiteDatabase, now = Date.now()) {
   const { start, end } = monthBounds(now);
 
+  if (typeof __DEV__ !== 'undefined' && !__DEV__) {
+    await db.runAsync("DELETE FROM slips WHERE origin='demo'");
+  }
   await db.runAsync(
     "UPDATE slips SET status='pending', cooled_ms=NULL WHERE status='cooling' AND due_ms<=?",
     now,

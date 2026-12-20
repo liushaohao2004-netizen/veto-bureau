@@ -1,52 +1,33 @@
-import { useState } from 'react';
-import { View, Pressable, Text } from 'react-native';
-import PiggyBank from 'lucide-react-native/icons/piggy-bank';
-import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSQLiteContext } from 'expo-sqlite';
+import PiggyBank from 'lucide-react-native/icons/piggy-bank';
+import Check from 'lucide-react-native/icons/check';
 import { useLedger, useRows } from '@/db/context';
-import type { Vault, Slip } from '@/db/types';
-import { selectVault, createVault, archiveVault } from '@/db/slips';
+import { archiveVault, createVault, reassignSlipVault, selectVault, updateVault } from '@/db/slips';
+import { vaultBalances, type VaultBalance, type VaultEntry } from '@/db/vaults';
 import { usePaper } from '@/theme/theme';
-import { size, space, type } from '@/theme/tokens';
+import { radius, size, space, type } from '@/theme/tokens';
 import { Heading, money } from '@/components/paper/Journal';
-import { CoinSketch } from '@/components/paper/Sketch';
-import { CapsuleButton, NumberText, Paper, Sheet, Sticker } from '@/components/paper';
+import { CapsuleButton, Paper } from '@/components/paper';
 import { Action, Copy, Dialog, MenuRow, Notice, styles, useJob } from '@/components/paper/Controls';
-import { DrumBalance } from '@/components/motion';
-import { dateLabel } from '@/components/Product';
 import { Membership } from '@/components/Membership';
 import { VaultEditor } from '@/components/Editors';
+import { VaultCarousel } from '@/components/VaultCarousel';
+import { VaultEntries } from '@/components/VaultEntries';
 
-function Ruler({ progress }: { progress: number }) {
-  const c = usePaper();
-  const ratio = Math.min(1, progress);
+type Panel = 'choose' | 'add' | 'member'
+  | { kind: 'archive'; vault: VaultBalance }
+  | { kind: 'edit'; vault: VaultBalance; fromList: boolean }
+  | { kind: 'move'; entry: VaultEntry };
+
+function VaultLabel({ vault, isDefault }: { vault: VaultBalance; isDefault?: boolean }) {
   return (
-    <View
-      accessibilityRole="progressbar"
-      accessibilityValue={{ min: 0, max: 100, now: Math.floor(ratio * 100) }}
-    >
-      <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'space-between',
-          alignItems: 'flex-end',
-          marginBottom: space.xs,
-        }}
-      >
-        {Array.from({ length: 41 }, (_, i) => (
-          <View
-            key={i}
-            style={{
-              width: i % 10 === 0 ? 2 : 1,
-              height: i % 10 === 0 ? 16 : i % 5 === 0 ? 11 : 6,
-              backgroundColor: i <= ratio * 40 ? c.green : c.faint,
-            }}
-          />
-        ))}
-      </View>
-      <View style={{ height: size.ruler, backgroundColor: c.hairline }}>
-        <View style={{ width: `${ratio * 100}%`, height: size.ruler, backgroundColor: c.green }} />
-      </View>
+    <View style={{ flex: 1, gap: space.xs }}>
+      <Copy role="row">{vault.name}</Copy>
+      <Copy role="caption" muted>
+        {isDefault && '默认 · '}{money(vault.total)} / {money(vault.target_fen)}
+      </Copy>
     </View>
   );
 }
@@ -54,152 +35,170 @@ function Ruler({ progress }: { progress: number }) {
 export default function VaultScreen() {
   const c = usePaper();
   const db = useSQLiteContext();
-  const { summary: s, refresh, lifetime } = useLedger();
-  const [dialog, setDialog] = useState<'choose' | 'add' | 'archive' | 'member' | null>(null);
-  const [limit, setLimit] = useState(16);
+  const { summary, refresh, lifetime } = useLedger();
   const { run, busy, message, setMessage } = useJob();
-  const vaults = useRows<Vault & { total: number }>(`SELECT v.*, COALESCE(SUM(s.price_fen),0) AS total
-    FROM vaults v LEFT JOIN savings s ON v.id=s.vault_id GROUP BY v.id ORDER BY v.created_ms DESC`);
-  const active = vaults.filter((item) => !item.archived_ms);
-  const entries = useRows<Pick<Slip, 'id' | 'title' | 'price_fen' | 'decided_ms'>>(
-    `SELECT id,title,price_fen,decided_ms FROM slips
-      WHERE origin='own' AND status='vetoed' AND vault_id=? ORDER BY decided_ms DESC,id LIMIT ?`,
-    s.active_vault_id,
-    limit + 1,
-  );
-  const goal = s.goal ?? 0;
-  const progress = goal ? s.saved / goal : 0;
-  function close() {
-    setDialog(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [viewId, setViewId] = useState<string>();
+  const [all, setAll] = useState(false);
+  const [feedback, setFeedback] = useState('');
+  const vaults = useRows<VaultBalance>(vaultBalances);
+  const active = vaults.filter(v => v.archived_ms === null);
+  const defaultId = summary.active_vault_id;
+  const current = active.find(v => v.id === viewId) ?? active.find(v => v.id === defaultId) ?? active[0];
+  const detail = typeof panel === 'object' ? panel : null;
+  const edit = detail?.kind === 'edit' ? detail : null;
+
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(''), 1900);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  function show(next: Panel | null) {
     setMessage('');
+    setFeedback('');
+    setPanel(next);
   }
-  async function done() {
-    await refresh();
-    setLimit(16);
-    close();
+  function close() {
+    if (!busy) show(edit?.fromList ? 'choose' : null);
   }
+  function view(id?: string) {
+    setViewId(id);
+    setAll(false);
+  }
+  function create() {
+    show(lifetime ? 'add' : 'member');
+  }
+  function makeDefault(vault: VaultBalance) {
+    void run(async () => {
+      await selectVault(db, vault.id, lifetime);
+      await refresh();
+      view(vault.id);
+      setPanel(null);
+      setFeedback('已设为默认');
+    });
+  }
+  function move(entry: VaultEntry, target: VaultBalance) {
+    void run(async () => {
+      await reassignSlipVault(db, entry.id, target.id);
+      await refresh();
+      setPanel(null);
+      setFeedback('已转入「' + target.name + '」');
+    });
+  }
+  const addRow = (
+    <MenuRow label="新建心愿罐" disabled={busy} value={lifetime ? undefined : '正式编制'} onPress={create} />
+  );
+
   return (
-    <Paper>
-      <Heading
-        icon={PiggyBank}
-        title="心愿罐"
-        action={<Action label="管理心愿" onPress={() => setDialog('choose')} />}
-      />
-      <Sheet style={{ padding: space.side, gap: space.gap }}>
-        <View style={styles.line}>
-          <View style={{ flex: 1 }}>
-            <Copy role="section">{s.vault_name}</Copy>
-            <DrumBalance fen={s.saved} size={44} />
-          </View>
-          <CoinSketch />
-        </View>
-        <Ruler progress={progress} />
-        <View style={[styles.line, { justifyContent: 'space-between' }]}>
-          <Copy role="aside" muted>
-            目标 {money(goal)}
-          </Copy>
-          <Copy role="row">{progress >= 1 ? '心愿达成' : '还差 ' + money(goal - s.saved)}</Copy>
-        </View>
-      </Sheet>
-      <View style={styles.group}>
-        <Copy role="section">驳回入账</Copy>
-        {!entries.length && <Copy muted>下一笔忍住没花的钱，就贴在这里。</Copy>}
-        <View
-          style={{
-            flexDirection: 'row',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            rowGap: space.side,
-            marginTop: space.sm,
-          }}
-        >
-          {entries.slice(0, limit).map((item, i) => (
-            <Pressable
-              key={item.id}
-              accessibilityRole="button"
-              style={({ pressed }) => [{ width: '47.5%' }, pressed && styles.press]}
-              onPress={() => router.push({ pathname: '/chamber', params: { id: item.id } })}
-            >
-              <Sticker
-                tilt={[-2.5, 1.5, 2, -3][i % 4]}
-                style={{ marginHorizontal: 0, gap: space.sm, padding: space.head }}
-              >
-                <Text numberOfLines={1} style={[type.row, { color: c.ink }]}>
-                  {item.title}
-                </Text>
-                <NumberText style={{ color: c.green }}>＋{money(item.price_fen)}</NumberText>
-                <Copy role="label" muted>
-                  {dateLabel(item.decided_ms!).split(' ')[0]}
-                </Copy>
-              </Sticker>
-            </Pressable>
-          ))}
-        </View>
-        {entries.length > limit && <Action label="再翻一页" onPress={() => setLimit(limit + 16)} />}
-      </View>
-      {dialog === 'choose' && (
-        <Dialog title="我的心愿" onClose={close}>
-          {active.map((item) => (
-            <MenuRow
-              key={item.id}
-              label={item.name}
-              value={item.id === s.active_vault_id ? '当前心愿' : money(item.total)}
-              disabled={item.id === s.active_vault_id || busy}
-              onPress={() =>
-                lifetime
-                  ? run(async () => {
-                      await selectVault(db, item.id, lifetime);
-                      await done();
-                    })
-                  : setDialog('member')
-              }
+    <View style={{ flex: 1 }}>
+      <Paper>
+        <Heading icon={PiggyBank} title="心愿罐"
+          action={<Action label="我的心愿" disabled={busy} onPress={() => show('choose')} />} />
+        {current && (
+          <>
+            <VaultCarousel
+              active={active} selectedId={current.id} defaultId={defaultId} busy={busy}
+              onView={view} onCreate={create} onDefault={lifetime ? makeDefault : undefined}
+              onEdit={vault => show({ kind: 'edit', vault, fromList: false })}
             />
+            {!panel && <Notice message={message} />}
+            <VaultEntries
+              key={all ? 'all' : 'vault-' + current.id}
+              vaultId={current.id} all={all} onFilter={setAll}
+              onMove={entry => show({ kind: 'move', entry })}
+            />
+          </>
+        )}
+      </Paper>
+      {!!feedback && (
+        <View pointerEvents="none" style={[local.feedback, { backgroundColor: c.ink }]}>
+          <Text accessibilityLiveRegion="polite" numberOfLines={2} style={[type.aside, { color: c.paper }]}>
+            {feedback}
+          </Text>
+        </View>
+      )}
+      {detail?.kind === 'move' && (
+        <Dialog title="改记心愿罐" onClose={close}>
+          {detail.entry.archived_ms !== null && <Copy muted>{detail.entry.vault_name} · 已归档</Copy>}
+          {active.map(vault => {
+            const checked = vault.id === detail.entry.vault_id;
+            return (
+              <Pressable key={vault.id} accessibilityRole="radio"
+                accessibilityState={{ checked, disabled: busy || checked }}
+                disabled={busy || checked}
+                style={({ pressed }) => [styles.menu, { borderBottomColor: c.hairline }, pressed && styles.press]}
+                onPress={() => move(detail.entry, vault)}>
+                <VaultLabel vault={vault} />
+                {checked && <Check color={c.ink} size={size.icon} strokeWidth={size.stroke} />}
+              </Pressable>
+            );
+          })}
+          {active.length === 1 && addRow}
+          <Notice message={message} />
+        </Dialog>
+      )}
+      {panel === 'choose' && (
+        <Dialog title="我的心愿" onClose={close}>
+          {active.map(vault => (
+            <View key={vault.id} style={[styles.menu, { borderBottomColor: c.hairline }]}>
+              <VaultLabel vault={vault} isDefault={vault.id === defaultId} />
+              <Action label="编辑" disabled={busy} onPress={() => show({ kind: 'edit', vault, fromList: true })} />
+              {vault.id !== defaultId && (
+                <Action label="设为默认" disabled={busy} underline
+                  onPress={() => lifetime ? makeDefault(vault) : show('member')} />
+              )}
+            </View>
           ))}
-          <MenuRow
-            label="新建心愿罐"
-            value={lifetime ? undefined : '正式编制'}
-            onPress={() => setDialog(lifetime ? 'add' : 'member')}
-          />
-          {active.length > 1 && lifetime && (
-            <Action label="归档当前心愿" onPress={() => setDialog('archive')} />
+          {addRow}
+          {active.length > 1 && lifetime && current && (
+            <Action label="归档当前心愿" disabled={busy} onPress={() => show({ kind: 'archive', vault: current })} />
           )}
-          {vaults
-            .filter((item) => item.archived_ms)
-            .map((item) => (
-              <Copy muted key={item.id}>
-                已归档 · {item.name} {money(item.total)}
-              </Copy>
-            ))}
+          {vaults.filter(item => item.archived_ms !== null).map(item => (
+            <Copy muted key={item.id}>已归档 · {item.name} {money(item.total)}</Copy>
+          ))}
           <Notice message={message} />
         </Dialog>
       )}
-      {dialog === 'archive' && (
+      {detail?.kind === 'archive' && (
         <Dialog title="归档这个心愿？" onClose={close}>
-          <Copy>「{s.vault_name}」会保留已有记录，已递交的折子仍计入原罐。归档后不能再选它递新折子。</Copy>
+          <Copy role="row">{detail.vault.name}</Copy>
+          <Copy>归档后无法恢复。</Copy>
           <Notice message={message} />
-          <CapsuleButton
-            label="确认归档"
-            disabled={busy || active.length < 2}
-            onPress={() =>
-              run(async () => {
-                await archiveVault(db, s.active_vault_id!);
-                await done();
-              })
-            }
+          <CapsuleButton label="确认归档" disabled={busy || active.length < 2}
+            onPress={() => run(async () => {
+              await archiveVault(db, detail.vault.id);
+              await refresh();
+              view();
+              setPanel(null);
+            })}
           />
         </Dialog>
       )}
-      {dialog === 'add' && (
-        <Dialog title="再许一个愿" onClose={close}>
+      {(panel === 'add' || edit) && (
+        <Dialog title={edit ? '编辑心愿' : '新建心愿罐'} onClose={close}>
           <VaultEditor
+            initial={edit?.vault}
             save={async (name, fen) => {
-              await createVault(db, name, fen, lifetime);
-              await done();
+              if (edit) await updateVault(db, edit.vault.id, name, fen);
+              else {
+                const created = await createVault(db, name, fen, lifetime);
+                view(created.id);
+              }
+              await refresh();
+              close();
             }}
           />
         </Dialog>
       )}
-      {dialog === 'member' && <Membership onClose={close} />}
-    </Paper>
+      {panel === 'member' && <Membership onClose={close} />}
+    </View>
   );
 }
+
+const local = StyleSheet.create({
+  feedback: {
+    position: 'absolute', bottom: space.side, alignSelf: 'center', maxWidth: '88%',
+    paddingHorizontal: space.side, paddingVertical: space.inset, borderRadius: radius.note,
+  },
+});

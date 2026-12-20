@@ -74,15 +74,17 @@ export function Choices<T extends string>({
   value,
   onChange,
   compact = false,
+  stacked = false,
 }: {
   options: Record<T, string>;
   value: T;
   onChange: (v: T) => void;
   compact?: boolean;
+  stacked?: boolean;
 }) {
   const c = usePaper();
   return (
-    <View style={styles.wrap}>
+    <View style={stacked ? styles.stack : styles.wrap}>
       {(Object.keys(options) as T[]).map((key) => {
         const current = value === key;
         return (
@@ -209,10 +211,14 @@ export function Close({ onClose }: { onClose: () => void }) {
 export function Dialog({
   title,
   onClose,
+  header,
+  footer,
   children,
 }: {
   title: string;
   onClose: () => void;
+  header?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const c = usePaper();
@@ -249,6 +255,7 @@ export function Dialog({
             </Copy>
             <Close onClose={onClose} />
           </View>
+          {header}
           <ScrollView
             {...scrollProps}
             nestedScrollEnabled
@@ -258,6 +265,7 @@ export function Dialog({
           >
             {children}
           </ScrollView>
+          {footer}
         </View>
       </View>
     </Modal>
@@ -310,6 +318,7 @@ export const styles = StyleSheet.create({
   form: { paddingHorizontal: space.side, gap: space.pad },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   wrap: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: space.sm },
+  stack: { alignItems: 'center' },
   action: {
     minHeight: size.touch,
     minWidth: size.touch,

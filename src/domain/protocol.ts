@@ -129,7 +129,7 @@ function checksum(kind: Payload['kind'], bytes: Uint8Array) {
   return crc32(prefixes[kind], bytes).toString(16).padStart(8, '0');
 }
 
-export function encodeMessage(data: Payload): string {
+function encodeBody(data: Payload) {
   const fields = data.kind === 'request'
     ? [data.requestId, data.createdMs, data.title, data.priceFen, data.category, data.reason]
     : [data.requestId, data.requestCrc,
@@ -137,13 +137,22 @@ export function encodeMessage(data: Payload): string {
   fromFields(data.kind, fields);
   const bytes = encoder.encode(JSON.stringify(fields));
   if (bytes.length > 1024) throw new ProtocolError('size');
-  return headers[data.kind] + 'v1:' + base64url(bytes) + '.' + checksum(data.kind, bytes);
+  return base64url(bytes) + '.' + checksum(data.kind, bytes);
 }
 
-function decode(kind: Payload['kind'], text: string): Message {
+export function encodeMessage(data: Payload): string {
+  return headers[data.kind] + 'v1:' + encodeBody(data);
+}
+
+export function encodeQrMessage(data: Payload): string {
+  return (data.kind === 'request' ? 'Q1:' : 'R1:') + encodeBody(data);
+}
+
+function decode(kind: Payload['kind'], text: string, exact = false): Message {
   if (/^v\d+:/.test(text) && !text.startsWith('v1:')) throw new ProtocolError('version');
   const match = /^v1:([a-zA-Z0-9_-]+)\.([0-9a-f]{8})/.exec(text);
   if (!match) throw new ProtocolError('truncated');
+  if (exact && match[0].length !== text.length) throw new ProtocolError('invalid');
   const bytes = decodeBase64url(match[1]!);
   const crc = match[2]!;
   if (checksum(kind, bytes) !== crc) throw new ProtocolError('checksum');
@@ -157,6 +166,18 @@ function decode(kind: Payload['kind'], text: string): Message {
     throw new ProtocolError('invalid');
   }
   return { ...fromFields(kind, fields), crc };
+}
+
+// QR carries exactly one complete message. Legacy pastes can also contain WeChat quotes.
+export function parseQrOrText(input: string): Message {
+  if (input.length > 8192) throw new ProtocolError('size');
+  const text = input.trim();
+  if (/^[QR]\d+:/.test(text)) {
+    return decode(text[0] === 'Q' ? 'request' : 'reply', 'v' + text.slice(1), true);
+  }
+  const messages = parseMessages(text);
+  if (messages.length !== 1) throw new ProtocolError('size');
+  return messages[0]!;
 }
 
 export function parseMessages(input: string): Message[] {

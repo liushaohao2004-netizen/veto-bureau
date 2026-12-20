@@ -1,0 +1,60 @@
+name: veto-bureau
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8787"
+      DB_PATH: /var/lib/bureau/bureau.sqlite
+      SIGNING_KEY_PATH: /run/secrets/entitlement.pem
+    volumes:
+      - type: bind
+        source: "${SERVER_DATA_DIR:?Set SERVER_DATA_DIR to an existing data directory}"
+        target: /var/lib/bureau
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${SERVER_SIGNING_KEY:?Set SERVER_SIGNING_KEY to an Ed25519 PEM file}"
+        target: /run/secrets/entitlement.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks: [private]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DOMAIN: "${DOMAIN:?Set DOMAIN to your API hostname}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [private, public]
+
+networks:
+  private:
+    internal: true
+  public:
+
+volumes:
+  caddy_data:
+  caddy_config:

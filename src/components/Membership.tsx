@@ -1,147 +1,91 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import type { BillingProvider, Outcome } from '@/billing/BillingProvider';
+import { router } from 'expo-router';
+import type { Outcome } from '@/billing/BillingProvider';
+import { useCloud } from '@/cloud/context';
 import { useLedger } from '@/db/context';
-import { giftInputLimit } from '@/domain/signedGift';
 import { usePaper } from '@/theme/theme';
 import { size, space } from '@/theme/tokens';
-import { CapsuleButton, NumberText } from './paper';
+import { CapsuleButton } from './paper';
 import { Action, Copy, Dialog, Field, Notice, useJob } from './paper/Controls';
-import { money } from './paper/Journal';
 import { StampSketch } from './paper/Sketch';
 
-type Offer = Awaited<ReturnType<BillingProvider['offer']>>;
-
+const giftInputLimit = 192;
 const feedback: Record<Outcome, string> = {
-  granted: '已在本机开通正式编制。',
-  already_used: '这份赠码已在本机兑换过，请核对本机权益。',
-  invalid: '没认出这份赠码。请检查是否复制完整，也可更新应用后重试。',
-  pending: '还在等确认，请稍后核对权益。',
-  cancelled: '已取消，权益未变。',
-  unavailable: '本机没有有效的兑换记录。换机后请重新输入原赠码。',
-  failed: '本次核验未完成，请稍后重试。',
+  granted: '正式编制已生效',
+  already_owned: '权益已同步',
+  code_used_by_other: '这枚兑换码已被其他账号使用',
+  invalid: '兑换码无效',
+  unavailable: '当前工号未入编',
 };
 
-export function Membership({ onClose }: { onClose: () => void }) {
+export function Membership({ onClose, onManage = onClose }: { onClose: () => void; onManage?: () => void }) {
   const { billing, lifetime, refresh } = useLedger();
+  const { profile, configured, retry, error } = useCloud();
   const { run, busy, message, setMessage } = useJob();
   const [code, setCode] = useState('');
-  const [offer, setOffer] = useState<Offer>();
   const c = usePaper();
-
-  useEffect(() => {
-    let active = true;
-    billing
-      .offer()
-      .then((value) => {
-        if (active) setOffer(value);
-      })
-      .catch(() => {
-        if (active) setMessage('暂时无法查询价格，仍可离线兑换。');
-      });
-    return () => {
-      active = false;
-    };
-  }, [billing, setMessage]);
 
   async function pasteCode() {
     try {
       const text = (await Clipboard.getStringAsync()).trim();
-      if (!text) return setMessage('剪贴板里没有文字，请先复制赠码。');
-      if (text.length > giftInputLimit) return setMessage('内容过长，请单独复制赠码。');
+      if (!text) return setMessage('剪贴板为空');
+      if (text.length > giftInputLimit) return setMessage('兑换码过长');
       setCode(text);
       setMessage('');
     } catch {
-      setMessage('无法读取剪贴板，请手动粘贴或输入赠码。');
+      setMessage('无法读取剪贴板');
     }
   }
 
-  function submit(action: 'redeem' | 'restore' | 'purchase') {
+  function submit(action: 'redeem' | 'restore') {
     Keyboard.dismiss();
     void run(async () => {
-      const outcome =
-        action === 'redeem'
-          ? await billing.redeem(code)
-          : action === 'restore'
-          ? await billing.restore()
-          // 本地核验入口已调用 restore，尚未接入商店购买。接入后重审。preflight-ignore: IOS-IAP-001
-          : await billing.purchase('lifetime');
-      if (outcome === 'granted') {
-        setCode('');
-        await refresh();
-      }
-      if (action === 'restore' && outcome === 'granted') {
-        setMessage('已核对，正式编制在本机有效。');
-      } else if (action === 'purchase' && outcome === 'unavailable') {
-        setMessage('商户暂未开通收款。');
-      } else {
-        setMessage(feedback[outcome]);
-      }
+      const outcome = action === 'redeem' ? await billing.redeem(code) : await billing.restore();
+      if (outcome === 'granted' || outcome === 'already_owned') setCode('');
+      await refresh();
+      setMessage(feedback[outcome]);
     });
   }
 
   return (
-    <Dialog title="终身正式编制" onClose={onClose}>
+    <Dialog title="终身正式编制" onClose={() => { if (!busy) onClose(); }}>
       <View style={[styles.status, { borderBottomColor: c.hairline }]}>
         <View style={styles.text}>
-          <Copy role="row">{lifetime ? '本机已入编' : '免费也能一直用'}</Copy>
-          <Copy role="aside" muted>
-            免费版不限递折次数，含一个心愿罐、四位审批官、两枚标准章和带署名的批复单。
-          </Copy>
+          <Copy role="section">{lifetime ? '已入编' : '免费版'}</Copy>
+          {profile && <Copy role="row">{profile.code}</Copy>}
         </View>
         <StampSketch width={size.compactPlate} />
       </View>
-      <View style={styles.text}>
-        <Copy role="row">入编后还能做什么</Copy>
-        <Copy>
-          同时攒几个心愿，换用六款新印章，给审批官写批语。还能开启深夜纸色，导出无署名的高清批复单。
-        </Copy>
-      </View>
-      {offer === null && (
-        <Copy role="aside" muted>
-          商户暂未开通收款。收到赠码就能离线兑换。
-        </Copy>
-      )}
-      {!lifetime && offer && (
-        <>
-          <NumberText>{money(offer.priceFen)}</NumberText>
-          <CapsuleButton label="一次买断" disabled={busy} onPress={() => submit('purchase')} />
-        </>
-      )}
-      {!lifetime && (
+      {!configured ? <Copy>本机模式</Copy> : !profile ? (
+        <CapsuleButton label="领取工号" disabled={busy} onPress={() => run(retry)} />
+      ) : !lifetime && (
         <>
           <Field
-            label="离线赠码"
-            placeholder="粘贴完整赠码，注意大小写"
+            label="正式编制兑换码"
+            placeholder="输入兑换码"
             value={code}
             editable={!busy}
             autoCorrect={false}
             autoComplete="off"
             importantForAutofill="no"
-            autoCapitalize="none"
+            autoCapitalize="characters"
             maxLength={giftInputLimit}
-            multiline
-            submitBehavior="blurAndSubmit"
             returnKeyType="done"
-            onChangeText={(value) => {
-              setCode(value);
-              setMessage('');
-            }}
+            onChangeText={value => { setCode(value); setMessage(''); }}
           />
           <Action label="从剪贴板粘贴" onPress={pasteCode} disabled={busy} underline />
-          <CapsuleButton
-            label="在本机兑换"
-            disabled={busy || !code.trim()}
-            onPress={() => submit('redeem')}
-          />
+          <Copy role="aside" muted>兑换后绑定当前工号，无法转让。</Copy>
+          <CapsuleButton label="确认兑换" disabled={busy || !code.trim()} onPress={() => submit('redeem')} />
         </>
       )}
-      <Notice message={busy ? '正在核对…' : message} />
-      <Action label="核对本机权益" disabled={busy} underline onPress={() => submit('restore')} />
-      <Copy role="caption" muted>
-        账本备份不含兑换记录。请妥善保管原赠码，换机或重装后需要重新兑换。
-      </Copy>
+      <Notice message={busy ? '正在核对…' : message || error} />
+      {configured && profile && <Action label="恢复权益" disabled={busy} underline onPress={() => submit('restore')} />}
+      {configured && <Action label="换机恢复码" disabled={busy} onPress={() => {
+        onManage();
+        router.push('/friends');
+      }} />}
     </Dialog>
   );
 }
@@ -150,6 +94,7 @@ const styles = StyleSheet.create({
   status: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: space.gap,
     borderBottomWidth: size.line,
     paddingBottom: space.pad,

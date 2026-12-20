@@ -1,15 +1,16 @@
 import { useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import Landmark from 'lucide-react-native/icons/landmark';
 import { useSQLiteContext } from 'expo-sqlite';
 import { Directory, File } from 'expo-file-system';
 import { getDocumentAsync } from 'expo-document-picker';
 import { router } from 'expo-router';
+import { useCloud } from '@/cloud/context';
 import { useLedger, useRows } from '@/db/context';
-// 批语仅存本机私有账本，无公开发布入口。preflight-ignore: IOS-AI-002
+// 审批官自定义批语仅存本机，好友批复为一对一收发，无公开发布入口。preflight-ignore: IOS-AI-002
 import { addComment, clearDemos, loadDemos, removeComment, saveSettings } from '@/db/slips';
 import { clearData, exportBackup, importBackup, MAX_BACKUP_BYTES } from '@/db/backup';
-import type { CustomComment, Officer } from '@/db/types';
+import { defaultSeal, type CustomComment, type Officer } from '@/db/types';
 import { officers } from '@/domain/officers';
 import { clearPrivatePhotos } from '@/photos';
 import { space } from '@/theme/tokens';
@@ -31,7 +32,7 @@ import { Membership } from '@/components/Membership';
 import { SealCabinet } from '@/components/SealCabinet';
 import { sealNames } from '@/components/motion/Seal';
 
-type Panel = 'salary' | 'officer' | 'seal' | 'comments' | 'member' | 'examples' | 'backup' | 'clear' | 'privacy';
+type Panel = 'salary' | 'officer' | 'seal' | 'comments' | 'member' | 'examples' | 'backup' | 'clear';
 
 function Comments({ close }: { close: () => void }) {
   const db = useSQLiteContext();
@@ -47,7 +48,7 @@ function Comments({ close }: { close: () => void }) {
   return (
     <Dialog title="我的批语库" onClose={close}>
       <Choices value={officer} onChange={setOfficer} options={officers} />
-      <Field label="优先采用你的批语" value={body} onChangeText={setBody} placeholder="给这位审批官加一句" />
+      <Field label="新批语" value={body} onChangeText={setBody} placeholder="写一句批语" />
       <CapsuleButton
         label="记入批语库"
         disabled={busy || !body.trim()}
@@ -83,6 +84,7 @@ function Comments({ close }: { close: () => void }) {
 
 function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
   const db = useSQLiteContext();
+  const { forget } = useCloud();
   const { refresh, lifetime, setReply } = useLedger();
   const { busy, run, message, setMessage } = useJob();
   const [content, setContent] = useState<{ name: string; text: string }>();
@@ -93,13 +95,14 @@ function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
     void run(async () => {
       const result = await getDocumentAsync({
         type: ['application/json', 'text/plain', 'application/octet-stream'],
-        copyToCacheDirectory: true,
+        // Android grants access to the picked URI. Expo Go's shared picker cache can be outside this project's scope.
+        copyToCacheDirectory: Platform.OS !== 'android',
       });
       const doc = result.assets?.[0];
       if (!doc) return;
-      const copy = new File(doc.uri);
-      if ((doc.size ?? copy.size) > MAX_BACKUP_BYTES) throw new Error('备份文件超过 10 兆。');
-      setContent({ name: doc.name, text: await copy.text() });
+      const file = new File(doc.uri);
+      if ((doc.size ?? file.size) > MAX_BACKUP_BYTES) throw new Error('备份文件超过 10 兆。');
+      setContent({ name: doc.name, text: await file.text() });
     });
   }
   function write() {
@@ -108,20 +111,22 @@ function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
       const destination = await Directory.pickDirectoryAsync();
       const file = destination.createFile('剁手审批局-' + Date.now() + '.json', 'application/json');
       await file.write(text);
-      setMessage('文字备份已写入所选文件夹。');
+      setMessage('备份已导出');
     });
   }
   function replace() {
     void run(async () => {
-      if (clear) await clearData(db, eraseRights);
-      else if (content) await importBackup(db, content.text, lifetime);
+      if (clear) {
+        await clearData(db, eraseRights);
+        if (eraseRights) await forget();
+      } else if (content) await importBackup(db, content.text, lifetime);
       else return;
       setReply(null);
       let warning = '';
       try {
         clearPrivatePhotos();
       } catch {
-        warning = '账本已更新，部分旧配图未能清理。';
+        warning = '部分旧图未清理';
       }
       await refresh();
       if (warning) {
@@ -131,7 +136,7 @@ function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
       if (clear) close();
       else {
         setContent(undefined);
-        setMessage('已恢复备份。异地折子需重新生成口令。');
+        setMessage('账本已恢复');
       }
     });
   }
@@ -145,13 +150,11 @@ function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
       {clear || content ? (
         <>
           {content && <Copy role="row">{content.name}</Copy>}
-          <Copy>
-            {clear ? '清空后将回到首次引导。' : '这份文字备份将替换当前账本。'}
-            本机原有折子、配图、目标、批语和设置会被移除，无法撤销。相册和外部备份不会改变。
-          </Copy>
+          <Copy>{!clear ? '将覆盖本机账本并删除配图。'
+            : eraseRights ? '清空不可撤销，退出前请保存恢复码。' : '本机账本和配图将永久删除。'}</Copy>
           {clear && (
             <MenuRow
-              label="同时清除本机兑换记录"
+              label="同时退出工号"
               toggle={eraseRights}
               onPress={() => {
                 setEraseRights(!eraseRights);
@@ -159,23 +162,18 @@ function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
               }}
             />
           )}
-          <Copy muted>
-            {eraseRights ? '清除后需凭原赠码重新核验，请先妥善保管。' : '保留本机已核验的兑换权益。'}
-          </Copy>
           {clear && (
-            <MenuRow label="我已了解，仍要清空" toggle={confirmed} onPress={() => setConfirmed(!confirmed)} />
+            <MenuRow label="已知晓风险" toggle={confirmed} onPress={() => setConfirmed(!confirmed)} />
           )}
           <CapsuleButton
-            label={clear ? '确认清空' : '确认覆盖并恢复'}
+            label={clear ? '确认清空' : '覆盖并恢复'}
             disabled={busy || (clear && !confirmed)}
             onPress={replace}
           />
         </>
       ) : (
         <>
-          <Copy>文字备份含薪资、目标、本人折子及自定义批语。文件未加密，请保存在私人文件夹。</Copy>
-          <Copy muted>不含配图、口令、演示、他人请示或兑换记录。恢复后需重新发送异地请示。</Copy>
-          <MenuRow label="导出文字备份" value="选择文件夹" disabled={busy} onPress={write} />
+          <MenuRow label="导出备份" value="含薪资 · 未加密" disabled={busy} onPress={write} />
           <MenuRow label="从文件恢复" value="最多 10 兆" disabled={busy} onPress={choose} />
         </>
       )}
@@ -184,14 +182,21 @@ function DataDialog({ clear, close }: { clear: boolean; close: () => void }) {
   );
 }
 
+// Select the hook once per build so release never subscribes to demo rows.
+const useDemoCount = __DEV__
+  ? function useDemoCount() {
+      return useRows<{ count: number }>("SELECT COUNT(*) AS count FROM slips WHERE origin='demo'")[0]?.count ?? 0;
+    }
+  : () => 0;
+
 export default function Bureau() {
   const { summary: s, refresh, lifetime } = useLedger();
+  const { profile, configured } = useCloud();
   const db = useSQLiteContext();
   const { run, message, busy, setMessage } = useJob();
   const [panel, setPanel] = useState<Panel | null>(null);
-  const seal = lifetime ? s.seal : 'standard';
-  const demo =
-    useRows<{ count: number }>("SELECT COUNT(*) AS count FROM slips WHERE origin='demo'")[0]?.count ?? 0;
+  const seal = defaultSeal(s.seal, lifetime);
+  const demo = useDemoCount();
   function close() {
     setMessage('');
     setPanel(null);
@@ -205,9 +210,10 @@ export default function Bureau() {
   }
   return (
     <Paper>
-      <Heading title="审批局" icon={Landmark} context="本机档案 · 免登录" />
+      <Heading title="审批局" icon={Landmark} />
       <View style={styles.inset}>
-        <Copy role="section">批阅偏好</Copy>
+        <MenuRow label="使用说明" value="含隐私说明" onPress={() => router.push('/guide')} />
+        <Copy role="section" style={{ marginTop: space.section }}>批阅偏好</Copy>
         <MenuRow
           label="薪资与奶茶"
           value={'时薪 ' + money(s.hourly_fen) + ' · 每杯 ' + money(s.tea_fen)}
@@ -236,6 +242,11 @@ export default function Bureau() {
           }
         />
         <MenuRow
+          label="工号与搭子"
+          value={profile?.code ?? (configured ? '领取工号' : '本机模式')}
+          onPress={() => router.push('/friends')}
+        />
+        <MenuRow
           label="终身正式编制"
           value={lifetime ? '已开通' : '权益与兑换'}
           onPress={() => setPanel('member')}
@@ -243,15 +254,15 @@ export default function Bureau() {
         <Copy role="section" style={{ marginTop: space.section }}>
           本机账本
         </Copy>
-        <MenuRow label="演示折子" value={demo ? '管理' : '载入三件'} onPress={() => setPanel('examples')} />
+        {__DEV__ && (
+          <MenuRow label="演示折子" value={demo ? '管理' : '载入三件'} onPress={() => setPanel('examples')} />
+        )}
         <MenuRow label="账本备份" value="导出与恢复" onPress={() => setPanel('backup')} />
-        <MenuRow label="隐私与本地存储" onPress={() => setPanel('privacy')} />
         <MenuRow label="清空本机数据" onPress={() => setPanel('clear')} />
         {!panel && <Notice message={message} />}
       </View>
       {panel === 'salary' && (
         <Dialog title="薪资与奶茶" onClose={close}>
-          <Copy muted>新的换算只用于之后递交的折子。</Copy>
           <SalaryEditor
             save={async (values) => {
               await saveSettings(db, values, lifetime);
@@ -279,13 +290,10 @@ export default function Bureau() {
       )}
       {panel === 'comments' && <Comments close={close} />}
       {panel === 'member' && <Membership onClose={close} />}
-      {panel === 'examples' && (
+      {__DEV__ && panel === 'examples' && (
         <Dialog title="演示折子" onClose={close}>
-          <Copy>
-            华夫饼机、机械键盘和陶艺课，各递一张。演示折可盖章、导图，不记入拦截额、心愿罐或正式档案。重新载入会替换上次演示。
-          </Copy>
           <CapsuleButton
-            label={demo ? '重载三件演示折' : '载入三件演示折'}
+            label={demo ? '重载三件' : '载入三件'}
             disabled={busy}
             onPress={() =>
               run(async () => {
@@ -313,19 +321,6 @@ export default function Bureau() {
         </Dialog>
       )}
       {(panel === 'backup' || panel === 'clear') && <DataDialog clear={panel === 'clear'} close={close} />}
-      {panel === 'privacy' && (
-        <Dialog title="隐私与本地存储" onClose={close}>
-          <Copy>这是个人消费模拟工具，仅供娱乐。心愿罐只记下没花的钱，不连接银行卡，也不实际存款。</Copy>
-          <Copy>
-            薪资、心愿、折子和批语留在本机，审批官在本机生成批语。兑换只保存摘要和渠道记录。卸载可能丢失本机数据。
-          </Copy>
-          <Copy>
-            只在你选图时取所选图片，另存缩小的副本。保存批复单只申请相册写入，无法写入时改用系统分享。
-          </Copy>
-          <Copy>点粘贴才读取剪贴板。口令能被他人解读，无法验证身份。分享图可隐藏工时，避免时薪被反推。</Copy>
-          <Copy>外发消息、相册图片与导出的文字备份由你保管。清空账本不会删除这些副本。</Copy>
-        </Dialog>
-      )}
     </Paper>
   );
 }
